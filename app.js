@@ -102,6 +102,73 @@ function getSubjectQuestionsPool(subjectKey) {
   return Array.isArray(subject.questions) ? subject.questions : [];
 }
 
+// ============================================
+// Интервальное повторение
+// Ошибка → вопрос нужно повторить сразу; верный ответ → вопрос вернётся
+// через растущий интервал (30 мин → 4 ч → 1 д → 3 д → 7 д)
+// ============================================
+
+const REVIEW_INTERVALS_MIN = [30, 240, 1440, 4320, 10080];
+
+// В банках встречаются дубли текста (иногда с другим правильным ответом), поэтому ключ — текст + верные ответы
+function questionKey(q) {
+  return q.question + '\n' + q.answers.filter(a => a.isCorrect).map(a => a.text).join('|');
+}
+
+function progressStorageKey(subjectKey) {
+  return 'progress:' + subjectKey;
+}
+
+// { [текст вопроса]: { box: 0..5, due: timestamp } }, box 0 = последняя попытка с ошибкой
+function loadProgress(subjectKey) {
+  try {
+    return JSON.parse(storageGet(progressStorageKey(subjectKey))) || {};
+  } catch (e) {
+    return {};
+  }
+}
+
+function recordAnswer(question, isCorrect) {
+  const progress = loadProgress(state.selectedSubject);
+  const key = questionKey(question);
+  const entry = progress[key] || { box: 0 };
+  if (isCorrect) {
+    entry.box = Math.min(entry.box + 1, REVIEW_INTERVALS_MIN.length);
+    entry.due = Date.now() + REVIEW_INTERVALS_MIN[entry.box - 1] * 60000;
+  } else {
+    entry.box = 0;
+    entry.due = Date.now();
+    state.wrongQuestions.push(question);
+  }
+  progress[key] = entry;
+  storageSet(progressStorageKey(state.selectedSubject), JSON.stringify(progress));
+}
+
+// Раскладка пула без дублей: ошибки, пора повторить (срок вышел), новые, отложенные (срок не вышел)
+function classifyPool(pool, progress, now = Date.now()) {
+  const groups = { mistakes: [], due: [], fresh: [], later: [] };
+  const seen = new Set();
+  pool.forEach(q => {
+    const key = questionKey(q);
+    if (seen.has(key)) return;
+    seen.add(key);
+    const entry = progress[key];
+    if (!entry) groups.fresh.push(q);
+    else if (entry.box === 0) groups.mistakes.push(q);
+    else if (entry.due <= now) groups.due.push(q);
+    else groups.later.push(q);
+  });
+  groups.later.sort((a, b) => progress[questionKey(a)].due - progress[questionKey(b)].due);
+  return groups;
+}
+
+// Сначала ошибки и вопросы, которым пора на повтор, затем новые, затем ближайшие по сроку
+function buildSmartQuiz(pool, progress, n) {
+  const g = classifyPool(pool, progress);
+  const picked = [...shuffleArray(g.mistakes), ...shuffleArray(g.due), ...shuffleArray(g.fresh), ...g.later];
+  return shuffleArray(picked.slice(0, n));
+}
+
 // Генерация уникального ID пользователя
 function generateUserId() {
   return 'user_' + Date.now().toString(36) + '_' + Math.random().toString(36).substr(2, 5);
@@ -144,6 +211,8 @@ const elements = {
   wrongCount: document.getElementById('wrong-count'),
   timeTaken: document.getElementById('time-taken'),
   restartBtn: document.getElementById('restart-btn'),
+  retryWrongBtn: document.getElementById('retry-wrong-btn'),
+  smartHint: document.getElementById('smart-hint'),
   chooseSubjectBtn: document.getElementById('choose-subject-btn'),
   themeToggle: document.getElementById('theme-toggle'),
   // Элементы для имени
@@ -365,7 +434,8 @@ function sendResultsToDiscord(score, correct, wrong, percent, totalQuestions) {
   const subjectName = subjects[state.selectedSubject].name;
 
   // Режим теста
-  const modeText = state.quizMode === 'all' ? 'Все вопросы' : '40 вопросов';
+  const modeText = state.isRetry ? 'Повтор ошибок'
+    : { all: 'Все вопросы', smart: 'Умное повторение' }[state.quizMode] || '40 вопросов';
 
   const payload = {
     embeds: [{
@@ -535,6 +605,7 @@ function showScreen(screenName, options = {}) {
   switch (screenName) {
     case 'start':
       elements.startScreen.classList.add('active');
+      updateStartInfo(); // счётчики повторения меняются после каждой попытки
       break;
     case 'quiz':
       elements.quizScreen.classList.add('active');
@@ -574,7 +645,9 @@ function isMultiAnswerQuestion(question) {
 // Логика теста
 // ============================================
 
-function initQuiz() {
+// presetQuestions — готовый список (например, «Повторить ошибки»); из обработчика клика приходит event
+function initQuiz(presetQuestions) {
+  const isRetry = Array.isArray(presetQuestions);
   // Берём вопросы из выбранного предмета
   const currentSubject = subjects[state.selectedSubject];
   if (!currentSubject) return;
@@ -587,13 +660,18 @@ function initQuiz() {
   }
 
   // Режим 'all' — берём все вопросы (перемешанные), иначе рандомные 40
-  if (state.quizMode === 'all') {
+  if (isRetry) {
+    state.questions = shuffleArray(presetQuestions);
+  } else if (state.quizMode === 'all') {
     state.questions = shuffleArray([...questionsPool]); // Все вопросы в случайном порядке
-    console.log('� All questions mode:', questionsPool.length, 'questions');
+  } else if (state.quizMode === 'smart') {
+    state.questions = buildSmartQuiz(questionsPool, loadProgress(state.selectedSubject), QUESTIONS_PER_TEST);
   } else {
     state.questions = getRandomItems(questionsPool, QUESTIONS_PER_TEST);
   }
 
+  state.isRetry = isRetry;
+  state.wrongQuestions = [];
   state.currentIndex = 0;
   state.score = 0;
   state.answered = false;
@@ -617,8 +695,8 @@ function initQuiz() {
 
   showScreen('quiz');
 
-  // В режиме 'all' — без таймера
-  if (state.quizMode === 'all') {
+  // В режиме 'all' и при повторе ошибок — без таймера
+  if (state.quizMode === 'all' || isRetry) {
     elements.timer.textContent = '∞'; // Бесконечность
     elements.timer.setAttribute('aria-label', 'Без таймера');
     if (elements.timerDisplay) {
@@ -748,6 +826,8 @@ function handleSingleAnswerClick(btn, answer) {
     }
   });
 
+  recordAnswer(state.questions[state.currentIndex], answer.isCorrect);
+
   if (answer.isCorrect) {
     state.score++;
     elements.currentScore.textContent = state.score;
@@ -811,6 +891,8 @@ function confirmMultiAnswer() {
     selectedCorrect.length === correctAnswers.length &&
     selectedWrong.length === 0;
 
+  recordAnswer(state.questions[state.currentIndex], isFullyCorrect);
+
   if (isFullyCorrect) {
     state.score++;
     elements.currentScore.textContent = state.score;
@@ -857,6 +939,12 @@ function showResults() {
     elements.subjectSwitcher.classList.remove('disabled');
   }
   showScreen('results');
+
+  const wrongLeft = state.wrongQuestions.length;
+  elements.retryWrongBtn.classList.toggle('hidden', wrongLeft === 0);
+  elements.retryWrongBtn.textContent = `Повторить ошибки (${wrongLeft})`;
+  elements.restartBtn.classList.toggle('btn-primary', wrongLeft === 0);
+  elements.restartBtn.classList.toggle('btn-secondary', wrongLeft > 0);
 
   const total = state.questions.length;
   const correct = state.score;
@@ -917,6 +1005,7 @@ function showResults() {
 elements.startBtn.addEventListener('click', initQuiz);
 elements.nextBtn.addEventListener('click', goToNext);
 elements.restartBtn.addEventListener('click', initQuiz);
+elements.retryWrongBtn.addEventListener('click', () => initQuiz([...state.wrongQuestions]));
 elements.themeToggle.addEventListener('click', toggleTheme);
 elements.confirmBtn.addEventListener('click', confirmMultiAnswer);
 
@@ -994,6 +1083,18 @@ function updateStartInfo() {
   }
   if (elements.startBtn) {
     elements.startBtn.disabled = isEmpty;
+  }
+
+  if (elements.smartHint) {
+    const isSmart = state.quizMode === 'smart';
+    elements.smartHint.classList.toggle('hidden', !isSmart);
+    if (isSmart) {
+      const g = classifyPool(getSubjectQuestionsPool(state.selectedSubject), loadProgress(state.selectedSubject));
+      const next = g.later[0] && loadProgress(state.selectedSubject)[questionKey(g.later[0])].due;
+      const nextText = next ? ` · следующий повтор в ${new Date(next).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}` : '';
+      elements.smartHint.textContent =
+        `Ошибок: ${g.mistakes.length} · пора повторить: ${g.due.length} · новых: ${g.fresh.length}${nextText}`;
+    }
   }
 
   if (!elements.infoQuestions || !elements.infoPoints || !elements.infoTime) return;

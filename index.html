@@ -23,7 +23,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=2.1">
+  <link rel="stylesheet" href="styles.css?v=2.2">
 </head>
 
 <body>
@@ -136,7 +136,12 @@
                 <span class="mode-radio" aria-hidden="true"></span>
                 <span class="mode-label">Все вопросы без таймера</span>
               </button>
+              <button type="button" id="mode-smart" class="mode-btn" role="radio" aria-checked="false" data-mode="smart">
+                <span class="mode-radio" aria-hidden="true"></span>
+                <span class="mode-label">Умное повторение</span>
+              </button>
             </div>
+            <p id="smart-hint" class="smart-hint hidden" role="status"></p>
           </div>
 
           <p id="empty-bank-notice" class="empty-bank-notice hidden" role="status">Нет доступных вопросов</p>
@@ -201,6 +206,7 @@
             </div>
           </div>
           <div class="results-actions">
+            <button type="button" id="retry-wrong-btn" class="btn btn-primary hidden">Повторить ошибки</button>
             <button type="button" id="restart-btn" class="btn btn-primary">Пройти ещё раз</button>
             <button type="button" id="choose-subject-btn" class="btn btn-secondary">Выбрать предмет</button>
           </div>
@@ -211,7 +217,7 @@
 
   <!-- Общий подвал с версией -->
   <footer id="app-footer" class="app-footer">
-    <span class="version-tag">v2.1</span>
+    <span class="version-tag">v2.2</span>
   </footer>
 
   <!-- Мобильная нижняя панель выбора предмета -->
@@ -258,20 +264,20 @@
     </div>
   </div>
 
-  <script src="hardware_isr221_questions.js?v=2.1"></script>
-  <script src="innovation_questions_new.js?v=2.1"></script>
-  <script src="questions.js?v=2.1"></script>
-  <script src="innovation_questions_v2.js?v=2.1"></script>
-  <script src="cpp_questions.js?v=2.1"></script>
-  <script src="winapi_questions.js?v=2.1"></script>
-  <script src="javascript_questions.js?v=2.1"></script>
+  <script src="hardware_isr221_questions.js?v=2.2"></script>
+  <script src="innovation_questions_new.js?v=2.2"></script>
+  <script src="questions.js?v=2.2"></script>
+  <script src="innovation_questions_v2.js?v=2.2"></script>
+  <script src="cpp_questions.js?v=2.2"></script>
+  <script src="winapi_questions.js?v=2.2"></script>
+  <script src="javascript_questions.js?v=2.2"></script>
 
   <!-- Firebase SDK -->
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
-  <script src="firebase-config.js?v=2.1"></script>
+  <script src="firebase-config.js?v=2.2"></script>
 
-  <script src="app.js?v=2.1"></script>
+  <script src="app.js?v=2.2"></script>
 </body>
 
 </html>
