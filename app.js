@@ -11,6 +11,7 @@
 
 const QUESTIONS_PER_TEST = 40;
 const TIMER_MINUTES = 45;
+const SUBJECT_STORAGE_KEY = 'selectedSubject';
 
 // Discord Webhook URL — замените на свой
 const DISCORD_WEBHOOK_URL = 'https://discord.com/api/webhooks/1448693442514386994/fyU-avlQmlWIUOAMTb0VJt-Rg3hg9sLbogA6fPMNIcpyfwhKblps_IDn5Ri2sBVxvVk0';
@@ -60,18 +61,46 @@ const state = {
   quizMode: 'normal' // 'normal' = 40 вопросов с таймером, 'all' = все вопросы без таймера
 };
 
+// Безопасная работа с localStorage
+function storageGet(key) {
+  try {
+    return localStorage.getItem(key);
+  } catch (e) {
+    return null;
+  }
+}
+
+function storageSet(key, value) {
+  try {
+    localStorage.setItem(key, value);
+  } catch (e) {
+    // Игнорируем недоступность хранилища
+  }
+}
+
+// Склонение существительных в русском языке
+function pluralizeRu(count, one, few, many) {
+  const mod100 = Math.abs(count) % 100;
+  const mod10 = mod100 % 10;
+  if (mod100 >= 11 && mod100 <= 14) return many;
+  if (mod10 === 1) return one;
+  if (mod10 >= 2 && mod10 <= 4) return few;
+  return many;
+}
+
+// Получение актуального пула вопросов предмета (с учётом секретного режима)
+function getSubjectQuestionsPool(subjectKey) {
+  const subject = subjects[subjectKey];
+  if (!subject) return [];
+  if (state.isSecretMode && subjectKey === 'innovation' && subject.questionsV2?.length > 0) {
+    return subject.questionsV2;
+  }
+  return Array.isArray(subject.questions) ? subject.questions : [];
+}
+
 // Генерация уникального ID пользователя
 function generateUserId() {
   return 'user_' + Date.now().toString(36) + '_' + Math.random().toString(36).substr(2, 5);
-}
-
-// Перемешивание массива (Fisher-Yates shuffle)
-function shuffleArray(array) {
-  for (let i = array.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [array[i], array[j]] = [array[j], array[i]];
-  }
-  return array;
 }
 
 // ============================================
@@ -79,15 +108,20 @@ function shuffleArray(array) {
 // ============================================
 
 const elements = {
+  appHeader: document.getElementById('app-header'),
+  appMain: document.getElementById('app-main'),
+  appFooter: document.getElementById('app-footer'),
   startScreen: document.getElementById('start-screen'),
   quizScreen: document.getElementById('quiz-screen'),
   resultsScreen: document.getElementById('results-screen'),
+  startTitle: document.getElementById('start-title'),
   startBtn: document.getElementById('start-btn'),
+  emptyBankNotice: document.getElementById('empty-bank-notice'),
   currentQuestion: document.getElementById('current-question'),
   totalQuestions: document.getElementById('total-questions'),
   currentScore: document.getElementById('current-score'),
   timer: document.getElementById('timer'),
-  timerDisplay: null,
+  timerDisplay: document.getElementById('timer-display'),
   progressFill: document.getElementById('progress-fill'),
   questionText: document.getElementById('question-text'),
   answersContainer: document.getElementById('answers-container'),
@@ -96,6 +130,8 @@ const elements = {
   feedback: document.getElementById('feedback'),
   nextBtn: document.getElementById('next-btn'),
   exitBtn: document.getElementById('exit-btn'),
+  resultsTitle: document.getElementById('results-title'),
+  resultsSubjectName: document.getElementById('results-subject-name'),
   resultsIcon: document.getElementById('results-icon'),
   finalScore: document.getElementById('final-score'),
   scoreLabel: document.getElementById('score-label'),
@@ -104,20 +140,42 @@ const elements = {
   wrongCount: document.getElementById('wrong-count'),
   timeTaken: document.getElementById('time-taken'),
   restartBtn: document.getElementById('restart-btn'),
+  chooseSubjectBtn: document.getElementById('choose-subject-btn'),
   themeToggle: document.getElementById('theme-toggle'),
   // Элементы для имени
   nameModal: document.getElementById('name-modal'),
+  nameForm: document.getElementById('name-form'),
   modalTitle: document.getElementById('modal-title'),
   modalDescription: document.getElementById('modal-description'),
   nameInput: document.getElementById('name-input'),
+  nameError: document.getElementById('name-error'),
   saveNameBtn: document.getElementById('save-name-btn'),
+  cancelNameBtn: document.getElementById('cancel-name-btn'),
   changeNameBtn: document.getElementById('change-name-btn'),
   userNameDisplay: document.getElementById('user-name-display'),
-  // Элементы для переключения предметов
+  // Элементы для переключения предметов (десктоп + мобильная шторка)
   subjectSwitcher: document.getElementById('subject-switcher'),
-  subjectButtons: document.querySelectorAll('.subject-btn'),
+  subjectDesktopSearch: document.getElementById('subject-desktop-search'),
+  subjectDesktopClear: document.getElementById('subject-desktop-clear'),
+  subjectTrigger: document.getElementById('subject-trigger'),
+  subjectTriggerName: document.getElementById('subject-trigger-name'),
+  subjectTriggerCount: document.getElementById('subject-trigger-count'),
   currentSubjectName: document.getElementById('current-subject-name'),
-  // Элементы для режима теста (секретный режим)
+  currentSubjectCount: document.getElementById('current-subject-count'),
+  subjectSheet: document.getElementById('subject-sheet'),
+  subjectSheetTitle: document.getElementById('subject-sheet-title'),
+  subjectSheetClose: document.getElementById('subject-sheet-close'),
+  subjectSheetSearch: document.getElementById('subject-sheet-search'),
+  subjectSheetClear: document.getElementById('subject-sheet-clear'),
+  subjectSheetList: document.getElementById('subject-sheet-list'),
+  // Показатели на старте
+  infoQuestions: document.getElementById('info-questions'),
+  infoQuestionsLabel: document.getElementById('info-questions-label'),
+  infoPoints: document.getElementById('info-points'),
+  infoPointsLabel: document.getElementById('info-points-label'),
+  infoTime: document.getElementById('info-time'),
+  infoTimeLabel: document.getElementById('info-time-label'),
+  // Элементы для режима теста
   quizModeSelector: document.getElementById('quiz-mode-selector'),
   modeButtons: document.querySelectorAll('.mode-btn')
 };
@@ -127,13 +185,13 @@ const elements = {
 // ============================================
 
 function loadUserData() {
-  const savedName = localStorage.getItem('userName');
-  const savedId = localStorage.getItem('userId');
+  const savedName = storageGet('userName');
+  const savedId = storageGet('userId');
 
   // Если нет ID — генерируем новый
   if (!savedId) {
     state.userId = generateUserId();
-    localStorage.setItem('userId', state.userId);
+    storageSet('userId', state.userId);
   } else {
     state.userId = savedId;
   }
@@ -145,59 +203,85 @@ function loadUserData() {
     updateNameDisplay();
     return true;
   }
+  updateNameDisplay();
   return false;
 }
 
 function updateNameDisplay() {
-  if (state.userName) {
-    elements.userNameDisplay.textContent = state.userName;
-  } else {
-    elements.userNameDisplay.textContent = 'Гость';
+  const displayName = state.userName || 'Гость';
+  elements.userNameDisplay.textContent = displayName;
+  if (elements.changeNameBtn) {
+    elements.changeNameBtn.setAttribute('aria-label', `Сменить имя: ${displayName}`);
   }
+}
+
+function setBackgroundInert(isInert) {
+  [elements.appHeader, elements.appMain, elements.appFooter].forEach(el => {
+    if (el) el.inert = isInert;
+  });
+}
+
+function clearNameError() {
+  if (elements.nameError) elements.nameError.classList.add('hidden');
+  if (elements.nameInput) elements.nameInput.setAttribute('aria-invalid', 'false');
 }
 
 function showNameModal(isChanging = false) {
   state.isChangingName = isChanging;
+  clearNameError();
 
   if (isChanging) {
     elements.modalTitle.textContent = 'Сменить имя';
     elements.modalDescription.textContent = 'Введите новое имя';
     elements.nameInput.value = state.userName || '';
+    if (elements.cancelNameBtn) elements.cancelNameBtn.classList.remove('hidden');
   } else {
     elements.modalTitle.textContent = 'Как вас зовут?';
     elements.modalDescription.textContent = 'Введите ваше имя для отслеживания результатов';
     elements.nameInput.value = '';
+    if (elements.cancelNameBtn) elements.cancelNameBtn.classList.add('hidden');
   }
 
+  setBackgroundInert(true);
   elements.nameModal.classList.remove('hidden');
   elements.nameInput.focus();
 }
 
-function hideNameModal() {
+function hideNameModal(returnFocus = false) {
   elements.nameModal.classList.add('hidden');
+  setBackgroundInert(false);
+  clearNameError();
+  if (returnFocus && elements.changeNameBtn) {
+    elements.changeNameBtn.focus();
+  }
 }
 
 function saveName() {
   const newName = elements.nameInput.value.trim();
 
   if (!newName) {
-    elements.nameInput.style.borderColor = 'var(--color-error)';
+    if (elements.nameError) elements.nameError.classList.remove('hidden');
+    elements.nameInput.setAttribute('aria-invalid', 'true');
+    elements.nameInput.focus();
     return;
   }
 
   const oldName = state.userName;
   const isNewUser = !oldName && !state.isChangingName;
+  const wasChanging = state.isChangingName;
 
   state.userName = newName;
-  localStorage.setItem('userName', newName);
+  storageSet('userName', newName);
 
   state.isSecretMode = isSecretName(newName);
 
   // Показываем/скрываем режим выбора для секретного пользователя
   updateSecretModeUI();
+  renderAllSubjectLists();
+  updateStartInfo();
 
   updateNameDisplay();
-  hideNameModal();
+  hideNameModal(wasChanging);
   
   if (typeof FirebasePresence !== 'undefined') {
     FirebasePresence.updateStatus({ name: newName });
@@ -341,25 +425,35 @@ function sendNewUserToDiscord(userName) {
 // Переключение темы
 // ============================================
 
-function initTheme() {
-  const savedTheme = localStorage.getItem('theme');
-  const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-
-  if (savedTheme === 'dark' || (!savedTheme && prefersDark)) {
+function applyTheme(isDark) {
+  const colorSchemeMeta = document.querySelector('meta[name="color-scheme"]');
+  if (isDark) {
     document.documentElement.setAttribute('data-theme', 'dark');
+    if (colorSchemeMeta) colorSchemeMeta.content = 'dark';
+  } else {
+    document.documentElement.removeAttribute('data-theme');
+    if (colorSchemeMeta) colorSchemeMeta.content = 'light';
   }
+  if (elements.themeToggle) {
+    elements.themeToggle.setAttribute(
+      'aria-label',
+      isDark ? 'Включить светлую тему' : 'Включить тёмную тему'
+    );
+  }
+}
+
+function initTheme() {
+  const savedTheme = storageGet('theme');
+  const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+  const isDark = savedTheme === 'dark' || (!savedTheme && prefersDark);
+  applyTheme(isDark);
 }
 
 function toggleTheme() {
   const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
-
-  if (isDark) {
-    document.documentElement.removeAttribute('data-theme');
-    localStorage.setItem('theme', 'light');
-  } else {
-    document.documentElement.setAttribute('data-theme', 'dark');
-    localStorage.setItem('theme', 'dark');
-  }
+  const nextDark = !isDark;
+  applyTheme(nextDark);
+  storageSet('theme', nextDark ? 'dark' : 'light');
 }
 
 // ============================================
@@ -428,7 +522,8 @@ function getRandomItems(array, n) {
   return shuffled.slice(0, Math.min(n, shuffled.length));
 }
 
-function showScreen(screenName) {
+function showScreen(screenName, options = {}) {
+  const { moveFocus = true } = options;
   elements.startScreen.classList.remove('active');
   elements.quizScreen.classList.remove('active');
   elements.resultsScreen.classList.remove('active');
@@ -443,6 +538,15 @@ function showScreen(screenName) {
     case 'results':
       elements.resultsScreen.classList.add('active');
       break;
+  }
+
+  if (moveFocus) {
+    window.scrollTo({ top: 0, behavior: 'auto' });
+    if (screenName === 'start' && elements.startTitle) {
+      elements.startTitle.focus({ preventScroll: true });
+    } else if (screenName === 'results' && elements.resultsTitle) {
+      elements.resultsTitle.focus({ preventScroll: true });
+    }
   }
 
   // Firebase: обновляем статус экрана
@@ -469,11 +573,12 @@ function isMultiAnswerQuestion(question) {
 function initQuiz() {
   // Берём вопросы из выбранного предмета
   const currentSubject = subjects[state.selectedSubject];
+  if (!currentSubject) return;
 
   // В секретном режиме для innovation используем v2 вопросы
-  let questionsPool = currentSubject.questions;
+  let questionsPool = getSubjectQuestionsPool(state.selectedSubject);
+  if (questionsPool.length === 0) return;
   if (state.isSecretMode && state.selectedSubject === 'innovation' && currentSubject.questionsV2?.length > 0) {
-    questionsPool = currentSubject.questionsV2;
     console.log('🔓 Secret mode: using v2 questions');
   }
 
@@ -494,7 +599,9 @@ function initQuiz() {
   state.isQuizActive = true;
 
   // Блокируем переключатель предметов
-  elements.subjectSwitcher.classList.add('disabled');
+  if (elements.subjectSwitcher) {
+    elements.subjectSwitcher.classList.add('disabled');
+  }
 
   // Скрываем переключатель режимов во время теста
   if (elements.quizModeSelector) {
@@ -509,12 +616,37 @@ function initQuiz() {
   // В режиме 'all' — без таймера
   if (state.quizMode === 'all') {
     elements.timer.textContent = '∞'; // Бесконечность
-    elements.timer.classList.remove('warning');
+    elements.timer.setAttribute('aria-label', 'Без таймера');
+    if (elements.timerDisplay) {
+      elements.timerDisplay.classList.remove('warning', 'danger');
+    }
   } else {
+    elements.timer.removeAttribute('aria-label');
     startTimer();
   }
 
   renderQuestion();
+}
+
+const CHECK_ICON_SVG = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>';
+const CROSS_ICON_SVG = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>';
+
+function setAnswerStatus(btn, statusType) {
+  const indicator = btn.querySelector('.answer-indicator');
+  const srStatus = btn.querySelector('.answer-sr-status');
+  if (statusType === 'correct') {
+    if (indicator) indicator.innerHTML = CHECK_ICON_SVG;
+    if (srStatus) srStatus.textContent = ' — Правильный ответ';
+  } else if (statusType === 'wrong') {
+    if (indicator) indicator.innerHTML = CROSS_ICON_SVG;
+    if (srStatus) srStatus.textContent = ' — Неправильный ответ';
+  } else if (statusType === 'selected') {
+    if (indicator) indicator.innerHTML = CHECK_ICON_SVG;
+    if (srStatus) srStatus.textContent = '';
+  } else {
+    if (indicator) indicator.innerHTML = '';
+    if (srStatus) srStatus.textContent = '';
+  }
 }
 
 function renderQuestion() {
@@ -553,15 +685,21 @@ function renderQuestion() {
 
   shuffledAnswers.forEach((answer, index) => {
     const btn = document.createElement('button');
-    btn.className = 'answer-btn';
+    btn.type = 'button';
+    btn.className = state.isMultiAnswer ? 'answer-btn is-multi' : 'answer-btn';
     btn.dataset.correct = answer.isCorrect ? 'true' : 'false';
     btn.dataset.index = index;
+    if (state.isMultiAnswer) {
+      btn.setAttribute('aria-pressed', 'false');
+    }
 
     const letter = String.fromCharCode(65 + index);
 
     btn.innerHTML = `
-      <span class="answer-letter">${letter}</span>
+      <span class="answer-letter" aria-hidden="true">${letter}</span>
       <span class="answer-text">${answer.text}</span>
+      <span class="answer-sr-status visually-hidden"></span>
+      <span class="answer-indicator" aria-hidden="true"></span>
     `;
 
     btn.addEventListener('click', () => handleAnswerClick(btn, answer, index));
@@ -570,6 +708,7 @@ function renderQuestion() {
 
   elements.feedback.classList.add('hidden');
   elements.feedback.className = 'feedback hidden';
+  elements.feedback.innerHTML = '';
   elements.nextBtn.disabled = true;
 
   if (state.currentIndex === state.questions.length - 1) {
@@ -577,6 +716,9 @@ function renderQuestion() {
   } else {
     elements.nextBtn.textContent = 'Следующий вопрос';
   }
+
+  window.scrollTo({ top: 0, behavior: 'auto' });
+  elements.questionText.focus({ preventScroll: true });
 }
 
 function handleAnswerClick(btn, answer, index) {
@@ -598,6 +740,7 @@ function handleSingleAnswerClick(btn, answer) {
   allButtons.forEach(b => {
     if (b.dataset.correct === 'true') {
       b.classList.add('correct');
+      setAnswerStatus(b, 'correct');
     }
   });
 
@@ -607,6 +750,7 @@ function handleSingleAnswerClick(btn, answer) {
     showFeedback(true, 'Правильно!');
   } else {
     btn.classList.add('wrong');
+    setAnswerStatus(btn, 'wrong');
     showFeedback(false, 'Неправильно');
   }
 
@@ -619,9 +763,13 @@ function handleMultiAnswerClick(btn, answer, index) {
   if (selectedIndex > -1) {
     state.selectedAnswers.splice(selectedIndex, 1);
     btn.classList.remove('selected');
+    btn.setAttribute('aria-pressed', 'false');
+    setAnswerStatus(btn, 'none');
   } else {
     state.selectedAnswers.push({ index, answer, btn });
     btn.classList.add('selected');
+    btn.setAttribute('aria-pressed', 'true');
+    setAnswerStatus(btn, 'selected');
   }
 
   elements.confirmBtn.disabled = state.selectedAnswers.length === 0;
@@ -639,7 +787,9 @@ function confirmMultiAnswer() {
   const correctAnswers = [];
   allButtons.forEach(b => {
     if (b.dataset.correct === 'true') {
+      b.classList.remove('selected');
       b.classList.add('correct');
+      setAnswerStatus(b, 'correct');
       correctAnswers.push(b);
     }
   });
@@ -650,6 +800,7 @@ function confirmMultiAnswer() {
   selectedWrong.forEach(a => {
     a.btn.classList.remove('selected');
     a.btn.classList.add('wrong');
+    setAnswerStatus(a.btn, 'wrong');
   });
 
   const isFullyCorrect =
@@ -698,7 +849,9 @@ function goToNext() {
 function showResults() {
   stopTimer();
   state.isQuizActive = false;
-  elements.subjectSwitcher.classList.remove('disabled');
+  if (elements.subjectSwitcher) {
+    elements.subjectSwitcher.classList.remove('disabled');
+  }
   showScreen('results');
 
   const total = state.questions.length;
@@ -717,6 +870,9 @@ function showResults() {
   // В режиме 'all' показываем %, в обычном — из 100 баллов
   if (elements.scoreLabel) {
     elements.scoreLabel.textContent = state.quizMode === 'all' ? '%' : 'из 100 баллов';
+  }
+  if (elements.resultsSubjectName && subjects[state.selectedSubject]) {
+    elements.resultsSubjectName.textContent = subjects[state.selectedSubject].name;
   }
   elements.correctCount.textContent = correct;
   elements.wrongCount.textContent = wrong;
@@ -765,32 +921,342 @@ elements.exitBtn.addEventListener('click', exitQuiz);
 
 // События для работы с именем
 elements.changeNameBtn.addEventListener('click', () => showNameModal(true));
-elements.saveNameBtn.addEventListener('click', saveName);
-elements.nameInput.addEventListener('keypress', (e) => {
-  if (e.key === 'Enter') saveName();
-});
-elements.nameInput.addEventListener('input', () => {
-  elements.nameInput.style.borderColor = 'var(--color-border)';
-});
-
-// События для переключения предметов
-elements.subjectButtons.forEach(btn => {
-  btn.addEventListener('click', () => {
-    if (state.isQuizActive) return;
-
-    const subject = btn.dataset.subject;
-    state.selectedSubject = subject;
-
-    // Обновляем активную кнопку
-    elements.subjectButtons.forEach(b => b.classList.remove('active'));
-    btn.classList.add('active');
-
-    // Обновляем название предмета на стартовом экране
-    elements.currentSubjectName.textContent = subjects[subject].name;
+if (elements.nameForm) {
+  elements.nameForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    saveName();
   });
+} else {
+  elements.saveNameBtn.addEventListener('click', saveName);
+}
+if (elements.cancelNameBtn) {
+  elements.cancelNameBtn.addEventListener('click', () => hideNameModal(true));
+}
+elements.nameInput.addEventListener('input', () => {
+  clearNameError();
 });
 
-// События для переключения режимов теста (секретный режим)
+// Кнопка «Выбрать предмет» на экране результатов
+if (elements.chooseSubjectBtn) {
+  elements.chooseSubjectBtn.addEventListener('click', () => {
+    updateSecretModeUI();
+    showScreen('start', { moveFocus: false });
+    if (window.matchMedia('(min-width: 900px)').matches) {
+      if (elements.subjectDesktopSearch) {
+        elements.subjectDesktopSearch.focus();
+      }
+    } else {
+      openSubjectSheet();
+    }
+  });
+}
+
+// ============================================
+// Выбор предмета (каталог + поиск + мобильная шторка)
+// ============================================
+
+function normalizeSearchQuery(str) {
+  return String(str || '')
+    .trim()
+    .toLowerCase()
+    .replace(/ё/g, 'е');
+}
+
+function formatNumberRu(num) {
+  return String(num).replace('.', ',');
+}
+
+function loadSelectedSubject() {
+  const keys = Object.keys(subjects);
+  const fallback = keys[0] || 'hardware';
+  const saved = storageGet(SUBJECT_STORAGE_KEY);
+  if (saved && Object.prototype.hasOwnProperty.call(subjects, saved)) {
+    state.selectedSubject = saved;
+  } else {
+    state.selectedSubject = fallback;
+  }
+}
+
+function updateStartInfo() {
+  const poolLength = getSubjectQuestionsPool(state.selectedSubject).length;
+  const countText = `${poolLength} ${pluralizeRu(poolLength, 'вопрос', 'вопроса', 'вопросов')}`;
+
+  if (elements.subjectTriggerCount) elements.subjectTriggerCount.textContent = countText;
+  if (elements.currentSubjectCount) elements.currentSubjectCount.textContent = countText;
+
+  const isEmpty = poolLength === 0;
+  if (elements.emptyBankNotice) {
+    elements.emptyBankNotice.classList.toggle('hidden', !isEmpty);
+  }
+  if (elements.startBtn) {
+    elements.startBtn.disabled = isEmpty;
+  }
+
+  if (!elements.infoQuestions || !elements.infoPoints || !elements.infoTime) return;
+
+  if (state.quizMode === 'all') {
+    elements.infoQuestions.textContent = poolLength;
+    if (elements.infoQuestionsLabel) {
+      elements.infoQuestionsLabel.textContent = pluralizeRu(poolLength, 'вопрос', 'вопроса', 'вопросов');
+    }
+    elements.infoPoints.textContent = '%';
+    if (elements.infoPointsLabel) elements.infoPointsLabel.textContent = 'результат';
+    elements.infoTime.textContent = '∞';
+    if (elements.infoTimeLabel) elements.infoTimeLabel.textContent = 'без таймера';
+  } else {
+    const count = poolLength > 0 ? Math.min(QUESTIONS_PER_TEST, poolLength) : 0;
+    const pts = count > 0 ? +(100 / count).toFixed(2) : 0;
+    elements.infoQuestions.textContent = count;
+    if (elements.infoQuestionsLabel) {
+      elements.infoQuestionsLabel.textContent = pluralizeRu(count, 'вопрос', 'вопроса', 'вопросов');
+    }
+    elements.infoPoints.textContent = formatNumberRu(pts);
+    if (elements.infoPointsLabel) elements.infoPointsLabel.textContent = 'балла за ответ';
+    elements.infoTime.textContent = TIMER_MINUTES;
+    if (elements.infoTimeLabel) elements.infoTimeLabel.textContent = 'минут';
+  }
+}
+
+function renderSubjectList(container, query = '', idPrefix = 'subject') {
+  if (!container) return;
+
+  const normalizedQuery = normalizeSearchQuery(query);
+  const entries = Object.entries(subjects).filter(([, subject]) => {
+    if (!normalizedQuery) return true;
+    return normalizeSearchQuery(subject.name).includes(normalizedQuery);
+  });
+
+  container.innerHTML = '';
+
+  if (entries.length === 0) {
+    const empty = document.createElement('p');
+    empty.className = 'subject-empty';
+    empty.textContent = 'Предметы не найдены';
+    container.appendChild(empty);
+    return;
+  }
+
+  entries.forEach(([key, subject]) => {
+    const isActive = key === state.selectedSubject;
+    const count = getSubjectQuestionsPool(key).length;
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.id = `${idPrefix}-${key}`;
+    btn.className = isActive ? 'subject-btn subject-row active' : 'subject-btn subject-row';
+    btn.dataset.subject = key;
+    btn.setAttribute('role', 'radio');
+    btn.setAttribute('aria-checked', isActive ? 'true' : 'false');
+
+    const infoEl = document.createElement('span');
+    infoEl.className = 'subject-row-info';
+
+    const nameEl = document.createElement('span');
+    nameEl.className = 'subject-row-name';
+    nameEl.textContent = subject.name;
+
+    const countEl = document.createElement('span');
+    countEl.className = 'subject-row-count';
+    countEl.textContent = `${count} ${pluralizeRu(count, 'вопрос', 'вопроса', 'вопросов')}`;
+
+    infoEl.appendChild(nameEl);
+    infoEl.appendChild(countEl);
+
+    const checkEl = document.createElement('span');
+    checkEl.className = 'subject-row-check';
+    checkEl.setAttribute('aria-hidden', 'true');
+    checkEl.innerHTML = CHECK_ICON_SVG;
+
+    btn.appendChild(infoEl);
+    btn.appendChild(checkEl);
+    container.appendChild(btn);
+  });
+}
+
+function renderAllSubjectLists() {
+  const desktopQuery = elements.subjectDesktopSearch ? elements.subjectDesktopSearch.value : '';
+  const sheetQuery = elements.subjectSheetSearch ? elements.subjectSheetSearch.value : '';
+  renderSubjectList(elements.subjectSwitcher, desktopQuery, 'subject');
+  renderSubjectList(elements.subjectSheetList, sheetQuery, 'sheet-subject');
+}
+
+function syncSearchClearButton(inputEl, clearBtn) {
+  if (!inputEl || !clearBtn) return;
+  clearBtn.classList.toggle('hidden', inputEl.value.length === 0);
+}
+
+function selectSubject(subjectKey, options = {}) {
+  const { persist = true } = options;
+  if (state.isQuizActive) return;
+  if (!Object.prototype.hasOwnProperty.call(subjects, subjectKey)) return;
+
+  state.selectedSubject = subjectKey;
+  if (persist) {
+    storageSet(SUBJECT_STORAGE_KEY, subjectKey);
+  }
+
+  [elements.subjectSwitcher, elements.subjectSheetList].forEach(container => {
+    if (!container) return;
+    const buttons = container.querySelectorAll('.subject-btn[data-subject]');
+    buttons.forEach(b => {
+      const active = b.dataset.subject === subjectKey;
+      b.classList.toggle('active', active);
+      b.setAttribute('aria-checked', active ? 'true' : 'false');
+    });
+  });
+
+  const subjectName = subjects[subjectKey].name;
+  if (elements.currentSubjectName) {
+    elements.currentSubjectName.textContent = subjectName;
+  }
+  if (elements.subjectTriggerName) {
+    elements.subjectTriggerName.textContent = subjectName;
+  }
+
+  updateStartInfo();
+}
+
+function openSubjectSheet() {
+  if (!elements.subjectSheet || state.isQuizActive) return;
+  if (elements.subjectSheetSearch) {
+    elements.subjectSheetSearch.value = '';
+    syncSearchClearButton(elements.subjectSheetSearch, elements.subjectSheetClear);
+  }
+  renderSubjectList(elements.subjectSheetList, '', 'sheet-subject');
+
+  if (typeof elements.subjectSheet.showModal === 'function') {
+    if (!elements.subjectSheet.open) {
+      elements.subjectSheet.showModal();
+    }
+  } else {
+    elements.subjectSheet.setAttribute('open', '');
+  }
+
+  // Фокус на кнопку закрытия, чтобы клавиатура не перекрывала список
+  if (elements.subjectSheetClose) {
+    elements.subjectSheetClose.focus();
+  }
+}
+
+function closeSubjectSheet(options = {}) {
+  const { returnFocus = true } = options;
+  if (!elements.subjectSheet) return;
+
+  if (elements.subjectSheetSearch) {
+    elements.subjectSheetSearch.value = '';
+    syncSearchClearButton(elements.subjectSheetSearch, elements.subjectSheetClear);
+  }
+
+  if (elements.subjectSheet.open && typeof elements.subjectSheet.close === 'function') {
+    elements.subjectSheet.close();
+  } else {
+    elements.subjectSheet.removeAttribute('open');
+  }
+
+  if (returnFocus && elements.subjectTrigger) {
+    elements.subjectTrigger.focus();
+  }
+}
+
+// События каталога предметов (десктоп)
+if (elements.subjectSwitcher) {
+  elements.subjectSwitcher.addEventListener('click', (e) => {
+    const btn = e.target.closest('.subject-btn[data-subject]');
+    if (!btn) return;
+    selectSubject(btn.dataset.subject);
+  });
+}
+
+if (elements.subjectDesktopSearch) {
+  elements.subjectDesktopSearch.addEventListener('input', () => {
+    syncSearchClearButton(elements.subjectDesktopSearch, elements.subjectDesktopClear);
+    renderSubjectList(elements.subjectSwitcher, elements.subjectDesktopSearch.value, 'subject');
+  });
+}
+
+if (elements.subjectDesktopClear) {
+  elements.subjectDesktopClear.addEventListener('click', () => {
+    elements.subjectDesktopSearch.value = '';
+    syncSearchClearButton(elements.subjectDesktopSearch, elements.subjectDesktopClear);
+    renderSubjectList(elements.subjectSwitcher, '', 'subject');
+    elements.subjectDesktopSearch.focus();
+  });
+}
+
+// События мобильной шторки выбора предмета
+if (elements.subjectTrigger) {
+  elements.subjectTrigger.addEventListener('click', openSubjectSheet);
+}
+
+if (elements.subjectSheetClose) {
+  elements.subjectSheetClose.addEventListener('click', () => closeSubjectSheet({ returnFocus: true }));
+}
+
+if (elements.subjectSheet) {
+  elements.subjectSheet.addEventListener('click', (e) => {
+    if (e.target === elements.subjectSheet) {
+      closeSubjectSheet({ returnFocus: true });
+    }
+  });
+  elements.subjectSheet.addEventListener('cancel', (e) => {
+    e.preventDefault();
+    closeSubjectSheet({ returnFocus: true });
+  });
+}
+
+if (elements.subjectSheetList) {
+  elements.subjectSheetList.addEventListener('click', (e) => {
+    const btn = e.target.closest('.subject-btn[data-subject]');
+    if (!btn) return;
+    selectSubject(btn.dataset.subject);
+    closeSubjectSheet({ returnFocus: true });
+  });
+}
+
+if (elements.subjectSheetSearch) {
+  elements.subjectSheetSearch.addEventListener('input', () => {
+    syncSearchClearButton(elements.subjectSheetSearch, elements.subjectSheetClear);
+    renderSubjectList(elements.subjectSheetList, elements.subjectSheetSearch.value, 'sheet-subject');
+  });
+}
+
+if (elements.subjectSheetClear) {
+  elements.subjectSheetClear.addEventListener('click', () => {
+    elements.subjectSheetSearch.value = '';
+    syncSearchClearButton(elements.subjectSheetSearch, elements.subjectSheetClear);
+    renderSubjectList(elements.subjectSheetList, '', 'sheet-subject');
+    elements.subjectSheetSearch.focus();
+  });
+}
+
+// Закрытие мобильной шторки при переходе на десктоп >= 900px
+const desktopMediaQuery = window.matchMedia('(min-width: 900px)');
+const handleDesktopBreakpoint = (e) => {
+  if (e.matches && elements.subjectSheet && elements.subjectSheet.open) {
+    closeSubjectSheet({ returnFocus: false });
+    if (elements.subjectDesktopSearch) {
+      elements.subjectDesktopSearch.focus();
+    }
+  }
+};
+if (desktopMediaQuery.addEventListener) {
+  desktopMediaQuery.addEventListener('change', handleDesktopBreakpoint);
+}
+
+// Закрытие модального окна смены имени по Escape и клику по фону
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && state.isChangingName && !elements.nameModal.classList.contains('hidden')) {
+    hideNameModal(true);
+  }
+});
+
+elements.nameModal.addEventListener('click', (e) => {
+  if (e.target === elements.nameModal && state.isChangingName) {
+    hideNameModal(true);
+  }
+});
+
+// События для переключения режимов теста
 elements.modeButtons.forEach(btn => {
   btn.addEventListener('click', () => {
     if (state.isQuizActive) return;
@@ -799,8 +1265,13 @@ elements.modeButtons.forEach(btn => {
     state.quizMode = mode;
 
     // Обновляем активную кнопку
-    elements.modeButtons.forEach(b => b.classList.remove('active'));
-    btn.classList.add('active');
+    elements.modeButtons.forEach(b => {
+      const isCurrent = b === btn;
+      b.classList.toggle('active', isCurrent);
+      b.setAttribute('aria-checked', isCurrent ? 'true' : 'false');
+    });
+
+    updateStartInfo();
   });
 });
 
@@ -809,7 +1280,9 @@ function exitQuiz() {
   if (confirm('Вы уверены, что хотите выйти? Прогресс будет потерян.')) {
     stopTimer();
     state.isQuizActive = false;
-    elements.subjectSwitcher.classList.remove('disabled');
+    if (elements.subjectSwitcher) {
+      elements.subjectSwitcher.classList.remove('disabled');
+    }
     // Возвращаем переключатель режимов для секретного пользователя
     updateSecretModeUI();
     showScreen('start');
@@ -819,6 +1292,7 @@ function exitQuiz() {
 // Инициализация при загрузке
 document.addEventListener('DOMContentLoaded', () => {
   initTheme();
+  loadSelectedSubject();
 
   // Проверяем данные пользователя (имя и ID)
   if (!loadUserData()) {
@@ -827,6 +1301,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Показываем режим выбора для секретного пользователя
   updateSecretModeUI();
+
+  // Рендерим список предметов из subjects и применяем сохранённый выбор
+  renderAllSubjectLists();
+  selectSubject(state.selectedSubject, { persist: false });
 
   // Проверяем загрузку вопросов
   const currentSubject = subjects[state.selectedSubject];

@@ -4,188 +4,273 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Тест для самооценивания</title>
+  <meta name="color-scheme" content="light dark">
+  <title>Экзамены — тест для самооценивания</title>
   <meta name="description" content="Тест из 40 случайных вопросов для проверки знаний">
+  <script>
+    try {
+      var t = localStorage.getItem('theme');
+      var dark = t === 'dark' || (!t && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+      var m = document.querySelector('meta[name="color-scheme"]');
+      if (dark) {
+        document.documentElement.setAttribute('data-theme', 'dark');
+        if (m) m.content = 'dark';
+      } else if (t === 'light') {
+        if (m) m.content = 'light';
+      }
+    } catch (e) {}
+  </script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=1.9">
+  <link rel="stylesheet" href="styles.css?v=2.1">
 </head>
 
 <body>
-  <!-- Переключатель темы -->
-  <button id="theme-toggle" class="theme-toggle" aria-label="Переключить тему">
-    <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-      <circle cx="12" cy="12" r="5" />
-      <path
-        d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42" />
-    </svg>
-    <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-      <path d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z" />
-    </svg>
-  </button>
+  <!-- Общая верхняя шапка -->
+  <header id="app-header" class="app-header">
+    <div class="app-header-inner">
+      <div class="app-brand">
+        <svg class="app-brand-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z" />
+          <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z" />
+        </svg>
+        <span class="app-brand-title">Экзамены</span>
+      </div>
 
-  <!-- Версия -->
-  <div class="version-tag">v1.9</div>
+      <div class="header-actions">
+        <button type="button" id="change-name-btn" class="change-name-btn" aria-label="Сменить имя: Гость">
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+            <circle cx="12" cy="7" r="4" />
+          </svg>
+          <span id="user-name-display">Гость</span>
+        </button>
 
-  <!-- Кнопка смены имени -->
-  <button id="change-name-btn" class="change-name-btn" title="Сменить имя">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-      <path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2" />
-      <circle cx="12" cy="7" r="4" />
-    </svg>
-    <span id="user-name-display"></span>
-  </button>
+        <button type="button" id="theme-toggle" class="theme-toggle" aria-label="Включить тёмную тему">
+          <svg class="icon-moon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+          </svg>
+          <svg class="icon-sun" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="5" />
+            <path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
 
-  <!-- Переключатель предметов -->
-  <div id="subject-switcher" class="subject-switcher">
-    <button id="subject-hardware" class="subject-btn active" data-subject="hardware">
-      Аппаратное обеспечение
-    </button>
-    <button id="subject-innovation" class="subject-btn" data-subject="innovation">
-      Инновационные технологии
-    </button>
-    <button id="subject-cpp" class="subject-btn" data-subject="cpp">
-      Основы C++
-    </button>
-    <button id="subject-winapi" class="subject-btn" data-subject="winapi">
-      WinAPI
-    </button>
-  </div>
+  <main id="app-main" class="container">
+    <!-- Стартовый экран -->
+    <section id="start-screen" class="screen active" aria-labelledby="start-title">
+      <div class="start-layout">
+        <!-- Десктопный каталог предметов (>= 900px) -->
+        <aside class="card catalog-card" aria-labelledby="catalog-desktop-title">
+          <h2 id="catalog-desktop-title" class="catalog-title">Предметы</h2>
+          <div class="subject-search">
+            <svg class="search-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="11" cy="11" r="8" />
+              <path d="m21 21-4.35-4.35" />
+            </svg>
+            <input type="text" id="subject-desktop-search" class="search-input" placeholder="Найти предмет" aria-label="Найти предмет" autocomplete="off">
+            <button type="button" id="subject-desktop-clear" class="search-clear hidden" aria-label="Очистить поиск">
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M18 6 6 18M6 6l12 12" />
+              </svg>
+            </button>
+          </div>
+          <div id="subject-switcher" class="subject-switcher subject-list" role="radiogroup" aria-labelledby="catalog-desktop-title"></div>
+        </aside>
+
+        <!-- Панель настройки теста -->
+        <div class="card setup-card">
+          <!-- Мобильный выбор предмета (< 900px) -->
+          <div class="subject-field subject-field-mobile">
+            <span id="subject-trigger-label" class="field-label">Предмет</span>
+            <button type="button" id="subject-trigger" class="subject-trigger" aria-labelledby="subject-trigger-label subject-trigger-name" aria-haspopup="dialog">
+              <span class="subject-trigger-content">
+                <span id="subject-trigger-name" class="subject-trigger-name">Аппаратное обеспечение</span>
+                <span id="subject-trigger-count" class="subject-trigger-count"></span>
+              </span>
+              <svg class="subject-trigger-chevron" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="m6 9 6 6 6-6" />
+              </svg>
+            </button>
+          </div>
+
+          <!-- Десктопный выбранный предмет (>= 900px) -->
+          <div class="subject-field subject-field-desktop">
+            <span class="field-label">Предмет</span>
+            <div class="subject-current-row">
+              <p id="current-subject-name" class="subject-name">Аппаратное обеспечение</p>
+              <span id="current-subject-count" class="subject-count-pill"></span>
+            </div>
+          </div>
+
+          <h1 id="start-title" class="start-title" tabindex="-1">Настройка теста</h1>
+
+          <div class="info-grid">
+            <div class="info-item">
+              <span id="info-questions" class="info-value">40</span>
+              <span id="info-questions-label" class="info-label">вопросов</span>
+            </div>
+            <div class="info-item">
+              <span id="info-points" class="info-value">2,5</span>
+              <span id="info-points-label" class="info-label">балла за ответ</span>
+            </div>
+            <div class="info-item">
+              <span id="info-time" class="info-value">45</span>
+              <span id="info-time-label" class="info-label">минут</span>
+            </div>
+          </div>
+
+          <!-- Режим теста -->
+          <div id="quiz-mode-selector" class="quiz-mode-selector">
+            <p id="mode-selector-label" class="mode-title">Режим теста</p>
+            <div class="mode-buttons" role="radiogroup" aria-labelledby="mode-selector-label">
+              <button type="button" id="mode-normal" class="mode-btn active" role="radio" aria-checked="true" data-mode="normal">
+                <span class="mode-radio" aria-hidden="true"></span>
+                <span class="mode-label">40 вопросов с таймером</span>
+              </button>
+              <button type="button" id="mode-all" class="mode-btn" role="radio" aria-checked="false" data-mode="all">
+                <span class="mode-radio" aria-hidden="true"></span>
+                <span class="mode-label">Все вопросы без таймера</span>
+              </button>
+            </div>
+          </div>
+
+          <p id="empty-bank-notice" class="empty-bank-notice hidden" role="status">Нет доступных вопросов</p>
+
+          <button type="button" id="start-btn" class="btn btn-primary btn-start">Начать тест</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Экран теста -->
+    <section id="quiz-screen" class="screen" aria-label="Прохождение теста">
+      <div class="quiz-layout">
+        <div class="card quiz-header">
+          <div class="progress-info">
+            <span class="progress-counter">Вопрос <span id="current-question">1</span> из <span id="total-questions">40</span></span>
+            <span id="timer-display" class="timer-display"><span id="timer">45:00</span></span>
+            <span class="score-display">Верно: <span id="current-score">0</span></span>
+          </div>
+          <div class="progress-bar" aria-hidden="true">
+            <div id="progress-fill" class="progress-fill"></div>
+          </div>
+        </div>
+
+        <div class="card question-card">
+          <h2 id="question-text" class="question-text" tabindex="-1"></h2>
+          <p id="multi-hint" class="multi-hint hidden">Выберите несколько вариантов ответа</p>
+          <div id="answers-container" class="answers-container"></div>
+          <button type="button" id="confirm-btn" class="btn btn-primary btn-confirm hidden">Подтвердить ответ</button>
+          <div id="feedback" class="feedback hidden" aria-live="polite"></div>
+          <div class="navigation">
+            <button type="button" id="exit-btn" class="btn btn-exit">Выйти</button>
+            <button type="button" id="next-btn" class="btn btn-primary btn-next" disabled>Следующий вопрос</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Экран результатов -->
+    <section id="results-screen" class="screen" aria-labelledby="results-title">
+      <div class="results-layout">
+        <div class="card results-card">
+          <div id="results-icon" class="results-icon" aria-hidden="true"></div>
+          <h2 id="results-title" class="results-title" tabindex="-1">Тест завершён!</h2>
+          <p id="results-subject-name" class="results-subject-name"></p>
+          <div class="results-score">
+            <span id="final-score" class="score-number">0</span>
+            <span id="score-label" class="score-label">из 100 баллов</span>
+          </div>
+          <div id="results-message" class="results-message"></div>
+          <div class="results-details">
+            <div class="detail-item correct">
+              <span class="detail-value" id="correct-count">0</span>
+              <span class="detail-label">Правильных</span>
+            </div>
+            <div class="detail-item wrong">
+              <span class="detail-value" id="wrong-count">0</span>
+              <span class="detail-label">Неправильных</span>
+            </div>
+            <div class="detail-item time">
+              <span class="detail-value" id="time-taken">0:00</span>
+              <span class="detail-label">Время</span>
+            </div>
+          </div>
+          <div class="results-actions">
+            <button type="button" id="restart-btn" class="btn btn-primary">Пройти ещё раз</button>
+            <button type="button" id="choose-subject-btn" class="btn btn-secondary">Выбрать предмет</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Общий подвал с версией -->
+  <footer id="app-footer" class="app-footer">
+    <span class="version-tag">v2.1</span>
+  </footer>
+
+  <!-- Мобильная нижняя панель выбора предмета -->
+  <dialog id="subject-sheet" class="subject-sheet" aria-labelledby="subject-sheet-title">
+    <div class="sheet-panel">
+      <div class="sheet-top">
+        <div class="sheet-header">
+          <h2 id="subject-sheet-title" class="sheet-title" tabindex="-1">Предметы</h2>
+          <button type="button" id="subject-sheet-close" class="sheet-close-btn">Закрыть</button>
+        </div>
+        <div class="subject-search">
+          <svg class="search-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="8" />
+            <path d="m21 21-4.35-4.35" />
+          </svg>
+          <input type="text" id="subject-sheet-search" class="search-input" placeholder="Найти предмет" aria-label="Найти предмет" autocomplete="off">
+          <button type="button" id="subject-sheet-clear" class="search-clear hidden" aria-label="Очистить поиск">
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M18 6 6 18M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+      </div>
+      <div id="subject-sheet-list" class="subject-list sheet-list" role="radiogroup" aria-labelledby="subject-sheet-title"></div>
+    </div>
+  </dialog>
 
   <!-- Модальное окно ввода имени -->
-  <div id="name-modal" class="modal hidden">
+  <div id="name-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title" aria-describedby="modal-description">
     <div class="modal-content">
       <h2 id="modal-title">Как вас зовут?</h2>
       <p id="modal-description">Введите ваше имя для отслеживания результатов</p>
-      <input type="text" id="name-input" placeholder="Ваше имя" maxlength="30" autocomplete="off">
-      <button id="save-name-btn" class="btn btn-primary">Сохранить</button>
+      <form id="name-form" novalidate>
+        <div class="modal-field">
+          <label for="name-input" class="field-label">Ваше имя</label>
+          <input type="text" id="name-input" placeholder="Ваше имя" maxlength="30" autocomplete="name" aria-describedby="name-error" aria-invalid="false">
+          <p id="name-error" class="field-error hidden" role="alert">Введите имя</p>
+        </div>
+        <div class="modal-actions">
+          <button type="submit" id="save-name-btn" class="btn btn-primary">Сохранить</button>
+          <button type="button" id="cancel-name-btn" class="btn btn-secondary hidden">Отмена</button>
+        </div>
+      </form>
     </div>
   </div>
 
-  <div class="container">
-    <!-- Стартовый экран -->
-    <div id="start-screen" class="screen active">
-      <div class="card start-card">
-        <div class="icon-container">
-          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path
-              d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" />
-          </svg>
-        </div>
-        <h1>Тест для снижения самооценки</h1>
-        <p class="description">Ну че голубки скоро экзамен XD</p>
-        <p id="current-subject-name" class="subject-name">Аппаратное обеспечение</p>
-        <div class="info-grid">
-          <div class="info-item">
-            <span class="info-value">40</span>
-            <span class="info-label">вопросов</span>
-          </div>
-          <div class="info-item">
-            <span class="info-value">2.5</span>
-            <span class="info-label">балла за ответ</span>
-          </div>
-          <div class="info-item">
-            <span class="info-value">45</span>
-            <span class="info-label">минут</span>
-          </div>
-        </div>
-        <button id="start-btn" class="btn btn-primary">Начать тест</button>
-
-        <!-- Режим теста (доступен всем) -->
-        <div id="quiz-mode-selector" class="quiz-mode-selector">
-          <p class="mode-title">📋 Режим теста:</p>
-          <div class="mode-buttons">
-            <button id="mode-normal" class="mode-btn active" data-mode="normal">
-              40 вопросов (45 мин)
-            </button>
-            <button id="mode-all" class="mode-btn" data-mode="all">
-              Все вопросы (без таймера)
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- Экран теста -->
-    <div id="quiz-screen" class="screen">
-      <div class="quiz-header">
-        <div class="progress-info">
-          <span>Вопрос <span id="current-question">1</span> из <span id="total-questions">40</span></span>
-          <span class="timer-display">⏱ <span id="timer">45:00</span></span>
-          <span class="score-display">Правильно: <span id="current-score">0</span></span>
-        </div>
-        <div class="progress-bar">
-          <div id="progress-fill" class="progress-fill"></div>
-        </div>
-      </div>
-
-      <div class="card question-card">
-        <div id="multi-hint" class="multi-hint hidden">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <circle cx="12" cy="12" r="10" />
-            <path d="M12 16v-4M12 8h.01" />
-          </svg>
-          Выберите несколько вариантов ответа
-        </div>
-        <h2 id="question-text" class="question-text"></h2>
-        <div id="answers-container" class="answers-container"></div>
-        <button id="confirm-btn" class="btn btn-secondary hidden">Подтвердить ответ</button>
-        <div id="feedback" class="feedback hidden"></div>
-        <div class="navigation">
-          <button id="exit-btn" class="btn btn-exit" title="Выйти из теста">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4M16 17l5-5-5-5M21 12H9" />
-            </svg>
-            Выйти
-          </button>
-          <button id="next-btn" class="btn btn-primary" disabled>Следующий вопрос</button>
-        </div>
-      </div>
-    </div>
-
-    <!-- Экран результатов -->
-    <div id="results-screen" class="screen">
-      <div class="card results-card">
-        <div id="results-icon" class="results-icon"></div>
-        <h1>Тест завершён!</h1>
-        <div class="results-score">
-          <span id="final-score" class="score-number">0</span>
-          <span id="score-label" class="score-label">%</span>
-        </div>
-        <div id="results-message" class="results-message"></div>
-        <div class="results-details">
-          <div class="detail-item correct">
-            <span class="detail-value" id="correct-count">0</span>
-            <span class="detail-label">Правильных</span>
-          </div>
-          <div class="detail-item wrong">
-            <span class="detail-value" id="wrong-count">0</span>
-            <span class="detail-label">Неправильных</span>
-          </div>
-          <div class="detail-item time">
-            <span class="detail-value" id="time-taken">0:00</span>
-            <span class="detail-label">Время</span>
-          </div>
-        </div>
-        <button id="restart-btn" class="btn btn-primary">Пройти ещё раз</button>
-      </div>
-    </div>
-  </div>
-
-  <script src="hardware_isr221_questions.js?v=1.9"></script>
-  <script src="innovation_questions_new.js?v=1.9"></script>
-  <script src="questions.js?v=1.9"></script>
-  <script src="innovation_questions_v2.js?v=1.9"></script>
-  <script src="cpp_questions.js?v=1.9"></script>
-  <script src="winapi_questions.js?v=1.9"></script>
+  <script src="hardware_isr221_questions.js?v=2.1"></script>
+  <script src="innovation_questions_new.js?v=2.1"></script>
+  <script src="questions.js?v=2.1"></script>
+  <script src="innovation_questions_v2.js?v=2.1"></script>
+  <script src="cpp_questions.js?v=2.1"></script>
+  <script src="winapi_questions.js?v=2.1"></script>
 
   <!-- Firebase SDK -->
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
-  <script src="firebase-config.js?v=1.9"></script>
+  <script src="firebase-config.js?v=2.1"></script>
 
-  <script src="app.js?v=1.9"></script>
+  <script src="app.js?v=2.1"></script>
 </body>
 
 </html>
