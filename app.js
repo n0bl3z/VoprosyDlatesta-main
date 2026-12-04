@@ -38,6 +38,10 @@ const subjects = {
   winapi: {
     name: 'WinAPI',
     questions: typeof winapiQuestions !== 'undefined' ? winapiQuestions : []
+  },
+  javascript: {
+    name: 'JavaScript',
+    questions: typeof javascriptQuestions !== 'undefined' ? javascriptQuestions : []
   }
 };
 
