@@ -926,12 +926,31 @@ body {
 }
 
 .question-text {
-  white-space: pre-line; /* переносы строк в коде вопросов */
   font-size: var(--text-lg);
   line-height: var(--leading-title);
   font-weight: 700;
   color: var(--color-text);
   overflow-wrap: anywhere;
+}
+
+.question-code {
+  margin: var(--space-3) 0 0;
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  background: var(--color-bg);
+  color: var(--color-text);
+  font: 400 var(--text-sm)/1.55 ui-monospace, 'JetBrains Mono', Consolas, 'Courier New', monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 4;
+}
+
+/* Перенесённая часть длинной строки сдвинута вправо, чтобы не путать её с новой строкой */
+.question-code span {
+  display: block;
+  padding-left: var(--hang, 4ch);
+  text-indent: calc(-1 * var(--hang, 4ch));
 }
 
 .multi-hint {
@@ -1105,21 +1124,56 @@ body {
   gap: var(--space-2);
 }
 
-.guess-btn {
-  margin-left: auto;
-  min-height: 32px;
+.answer-tools {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: var(--space-3);
+}
+
+/* Отмечают до ответа, если не уверены: верный ответ тогда считается угаданным */
+.unsure-btn {
+  min-height: 36px;
   padding: 0 var(--space-3);
-  border: 1px solid currentColor;
-  border-radius: var(--radius-control);
+  border: 1px solid var(--color-control-border);
+  border-radius: 999px;
   background: transparent;
-  color: inherit;
+  color: var(--color-muted);
   font: inherit;
+  font-size: var(--text-sm);
+  font-weight: 600;
   cursor: pointer;
 }
 
-.guess-btn:disabled {
-  opacity: 0.7;
+.unsure-btn[aria-pressed="true"] {
+  border-color: var(--color-warning);
+  background: var(--color-warning-bg);
+  color: var(--color-warning);
+}
+
+.unsure-btn:disabled {
   cursor: default;
+  opacity: 0.6;
+}
+
+.reveal-btn {
+  width: 100%;
+  margin-top: var(--space-3);
+}
+
+.recall-option {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+  font-size: var(--text-sm);
+  color: var(--color-text);
+  cursor: pointer;
+}
+
+.recall-option input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--color-primary);
 }
 
 .feedback.correct {

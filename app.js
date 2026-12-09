@@ -105,17 +105,21 @@ function getSubjectQuestionsPool(subjectKey) {
 
 // ============================================
 // Интервальное повторение
-// Под реальное использование: готовятся за 2–3 дня до экзамена, заходят 2–3 раза в день,
-// за попытку 40 вопросов. Попыток всего ~6–9, этого едва хватает, чтобы увидеть весь банк,
-// поэтому уверенно отвеченное откладываем на несколько часов, а место отдаём ошибкам и новым.
-// Ошибка или «Угадал» → в начале следующей попытки (и ещё раз в этой же);
-// верно, но долго думал → через 3 ч, то есть в следующий заход;
-// уверенно верно → 5 ч → 1 день → 2 дня; выученные тоже возвращаются по сроку,
-// а если ошибок, сроков и новых не осталось — добирают попытку до 40
+// Сроки считаются по времени, а не по числу попыток: забывание зависит от времени,
+// поэтому схема одинаково работает и при 2–3 заходах в день, и при частых долгих.
+// Ошибка или верно, но «Не уверен» → повтор через 5 вопросов в этой же попытке;
+//   верно на повторе → через 1 ч (уверенная ошибка — через 30 мин);
+// верно, но долго думал → через 3 ч;
+// уверенно верно → 5 ч → 1 день → 2 дня → 4 дня.
+// Если вопрос попался раньше срока (добор попытки до 40 или «Повторить ошибки»),
+// верный ответ срок не двигает: свежая память ещё не значит, что запомнилось.
 // ============================================
 
-const REVIEW_INTERVALS_MIN = [300, 1440, 2880];
+const REVIEW_INTERVALS_MIN = [300, 1440, 2880, 5760];
 const HARD_INTERVAL_MIN = 180;
+const RELEARN_MIN = 60; // исправленная в попытке ошибка
+const RELEARN_CONFIDENT_MIN = 30; // уверенные ошибки чаще возвращаются спустя время — повторяем раньше
+const CONFIDENT_WRONG_PAUSE_MS = 4000;
 const LEARNED_BOX = 2; // выучен после 2 уверенных верных ответов подряд
 const REASK_GAP = 5; // ошибку переспрашиваем в этой же попытке через 5 вопросов
 const WRONG_PAUSE_MS = 2500; // после ошибки «Далее» включается не сразу — время прочитать верный ответ
@@ -145,17 +149,20 @@ function loadProgress(subjectKey) {
   }
 }
 
-// grade: 'good' — уверенно верно, 'hard' — верно, но долго, 'again' — ошибка или «Угадал»
+// grade: 'good' — уверенно верно, 'hard' — верно, но долго, 'again' — ошибка или верно наугад («Не уверен»)
 function recordAnswer(question, grade) {
   const original = question.original || question;
   if (grade === 'again' && !state.wrongQuestions.includes(original)) state.wrongQuestions.push(original);
-  if (question.reask) return; // повтор внутри попытки не двигает расписание
   const progress = loadProgress(state.selectedSubject);
   const key = questionKey(question);
-  const entry = progress[key] || { box: 0 };
+  const entry = progress[key] || { box: 0, due: 0 };
   if (grade === 'again') {
     entry.box = 0;
     entry.due = Date.now();
+  } else if (question.reask) {
+    entry.due = Date.now() + (question.confidentError ? RELEARN_CONFIDENT_MIN : RELEARN_MIN) * 60000;
+  } else if (entry.due > Date.now()) {
+    return; // раньше срока — расписание не трогаем
   } else if (grade === 'hard') {
     entry.box = Math.max(entry.box, 1);
     entry.due = Date.now() + HARD_INTERVAL_MIN * 60000;
@@ -168,40 +175,36 @@ function recordAnswer(question, grade) {
 }
 
 // Вставить копию вопроса через REASK_GAP вопросов, чтобы ответить верно ещё в этой попытке
-function scheduleReask(question) {
-  const copy = { ...question, reask: true, original: question.original || question };
+function scheduleReask(question, confidentError) {
+  const copy = { ...question, reask: true, original: question.original || question, confidentError };
   state.questions.splice(Math.min(state.currentIndex + 1 + REASK_GAP, state.questions.length), 0, copy);
   elements.totalQuestions.textContent = state.questions.length;
   elements.nextBtn.textContent = 'Следующий вопрос';
 }
 
 // Итог ответа: расписание, повтор в попытке, счёт и пояснение
+// «Не уверен» отмечают до ответа; без отметки неуверенность угадываем по времени ответа
 function finishAnswer(question, isCorrect, message) {
-  const slow = isCorrect && isSlowAnswer(question, Date.now() - state.questionShownAt);
-  recordAnswer(question, !isCorrect ? 'again' : slow ? 'hard' : 'good');
-  if (!isCorrect) {
-    scheduleReask(question);
-    showFeedback(false, message + ' Вопрос вернётся через несколько вопросов.');
-    setTimeout(() => { if (state.questions[state.currentIndex] === question) elements.nextBtn.disabled = false; }, WRONG_PAUSE_MS);
-    return;
-  }
-  if (!question.reask) {
+  const unsure = state.unsure;
+  elements.unsureBtn.disabled = true;
+  const slow = isCorrect && !unsure && isSlowAnswer(question, Date.now() - state.questionShownAt);
+  recordAnswer(question, !isCorrect || unsure ? 'again' : slow ? 'hard' : 'good');
+  if (isCorrect && !question.reask) {
     state.score++;
     elements.currentScore.textContent = state.score;
   }
-  showFeedback(true, message + (slow ? ' Долго думали — вопрос вернётся раньше.' : ''));
-  const guessBtn = document.createElement('button');
-  guessBtn.type = 'button';
-  guessBtn.className = 'guess-btn';
-  guessBtn.textContent = 'Угадал';
-  guessBtn.addEventListener('click', () => {
-    recordAnswer(question, 'again');
-    scheduleReask(question);
-    guessBtn.disabled = true;
-    guessBtn.textContent = 'Вопрос вернётся';
-  }, { once: true });
-  elements.feedback.appendChild(guessBtn);
-  elements.nextBtn.disabled = false;
+  if (isCorrect && !unsure) {
+    showFeedback(true, message + (slow ? ' Долго думали — вопрос вернётся раньше.' : ''));
+    elements.nextBtn.disabled = false;
+    return;
+  }
+  // ошибка или угаданный ответ: переспросим в этой попытке и дадим время прочитать верный ответ
+  const confidentError = !isCorrect && !unsure;
+  scheduleReask(question, confidentError);
+  showFeedback(isCorrect, message + (isCorrect ? ' Вы не были уверены' : confidentError ? ' Уверенная ошибка — запомните верный ответ.' : '') +
+    (isCorrect ? ' — вопрос вернётся через несколько вопросов.' : ' Вопрос вернётся через несколько вопросов.'));
+  setTimeout(() => { if (state.questions[state.currentIndex] === question) elements.nextBtn.disabled = false; },
+    confidentError ? CONFIDENT_WRONG_PAUSE_MS : WRONG_PAUSE_MS);
 }
 
 // Раскладка пула без дублей: ошибки, пора повторить (срок вышел), новые, отложенные (срок не вышел)
@@ -215,8 +218,7 @@ function classifyPool(pool, progress, now = Date.now()) {
     const entry = progress[key];
     if (entry?.box >= LEARNED_BOX) groups.learned++;
     if (!entry) groups.fresh.push(q);
-    else if (entry.box === 0) groups.mistakes.push(q);
-    else if (entry.due <= now) groups.due.push(q);
+    else if (entry.due <= now) (entry.box === 0 ? groups.mistakes : groups.due).push(q);
     else groups.later.push(q);
   });
   groups.later.sort((a, b) => progress[questionKey(a)].due - progress[questionKey(b)].due);
@@ -254,6 +256,10 @@ const elements = {
   currentScore: document.getElementById('current-score'),
   progressFill: document.getElementById('progress-fill'),
   questionText: document.getElementById('question-text'),
+  questionCode: document.querySelector('#question-code code'),
+  unsureBtn: document.getElementById('unsure-btn'),
+  revealBtn: document.getElementById('reveal-btn'),
+  recallFirst: document.getElementById('recall-first'),
   answersContainer: document.getElementById('answers-container'),
   multiHint: document.getElementById('multi-hint'),
   confirmBtn: document.getElementById('confirm-btn'),
@@ -729,11 +735,28 @@ function renderQuestion() {
   state.selectedAnswers = [];
   state.answered = false;
   state.questionShownAt = Date.now();
+  state.unsure = false;
+  elements.unsureBtn.disabled = false;
+  elements.unsureBtn.setAttribute('aria-pressed', 'false');
+  // «Сначала вспомни»: варианты скрыты, пока не попробуешь вспомнить ответ сам
+  const recallFirst = elements.recallFirst.checked;
+  elements.answersContainer.classList.toggle('hidden', recallFirst);
+  elements.revealBtn.classList.toggle('hidden', !recallFirst);
 
   const progress = ((state.currentIndex) / state.questions.length) * 100;
   elements.currentQuestion.textContent = state.currentIndex + 1;
   elements.progressFill.style.width = `${progress}%`;
-  elements.questionText.textContent = question.question;
+  // В вопросах с кодом первая строка — сам вопрос, остальное — код
+  const [title, ...code] = question.question.split('\n');
+  elements.questionText.textContent = title;
+  elements.questionCode.replaceChildren(...code.map(line => {
+    const span = document.createElement('span');
+    span.textContent = line;
+    // перенесённая часть встаёт на 4 знака правее отступа самой строки
+    span.style.setProperty('--hang', `${line.match(/^ */)[0].length + 4}ch`);
+    return span;
+  }));
+  elements.questionCode.parentElement.hidden = code.length === 0;
 
   // Firebase: обновляем прогресс
   if (typeof FirebasePresence !== 'undefined') {
@@ -746,7 +769,7 @@ function renderQuestion() {
 
   if (state.isMultiAnswer) {
     elements.multiHint.classList.remove('hidden');
-    elements.confirmBtn.classList.remove('hidden');
+    elements.confirmBtn.classList.toggle('hidden', recallFirst);
     elements.confirmBtn.disabled = true;
   } else {
     elements.multiHint.classList.add('hidden');
@@ -978,6 +1001,22 @@ function showResults() {
 
 elements.startBtn.addEventListener('click', initQuiz);
 elements.nextBtn.addEventListener('click', goToNext);
+
+elements.unsureBtn.addEventListener('click', () => {
+  if (state.answered) return;
+  state.unsure = !state.unsure;
+  elements.unsureBtn.setAttribute('aria-pressed', String(state.unsure));
+});
+
+elements.revealBtn.addEventListener('click', () => {
+  elements.answersContainer.classList.remove('hidden');
+  elements.revealBtn.classList.add('hidden');
+  if (state.isMultiAnswer) elements.confirmBtn.classList.remove('hidden');
+  elements.answersContainer.querySelector('.answer-btn')?.focus();
+});
+
+elements.recallFirst.checked = storageGet('recallFirst') === '1';
+elements.recallFirst.addEventListener('change', () => storageSet('recallFirst', elements.recallFirst.checked ? '1' : '0'));
 elements.restartBtn.addEventListener('click', initQuiz);
 elements.retryWrongBtn.addEventListener('click', () => initQuiz([...state.wrongQuestions]));
 elements.themeToggle.addEventListener('click', toggleTheme);

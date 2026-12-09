@@ -48,6 +48,39 @@ function rtfToText(rtf) {
   return out;
 }
 
+// Длинную строку кода переносим по запятым самого внешнего уровня скобок, где они есть:
+// students = [{...}, {...}] → по элементу на строку. Строки в кавычках не трогаем.
+function formatCodeLine(line) {
+  if (line.length <= 60) return line;
+  const stack = []; const commas = []; let quote = null;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (quote) { if (c === '\\') i++; else if (c === quote) quote = null; continue; }
+    if (c === '"' || c === "'") quote = c;
+    else if ('([{'.includes(c)) stack.push(i);
+    else if (')]}'.includes(c)) stack.pop();
+    else if (c === ',' && stack.length) commas.push({ i, depth: stack.length, open: stack[stack.length - 1] });
+  }
+  if (!commas.length) return line;
+  const depth = Math.min(...commas.map(c => c.depth));
+  const top = commas.filter(c => c.depth === depth);
+  const open = top[0].open;
+  if (top.some(c => c.open !== open)) return line; // запятые в разных скобках — оставляем как есть
+  // закрывающая скобка этой группы
+  let close = -1, d = 0; quote = null;
+  for (let i = open; i < line.length && close < 0; i++) {
+    const c = line[i];
+    if (quote) { if (c === '\\') i++; else if (c === quote) quote = null; continue; }
+    if (c === '"' || c === "'") quote = c;
+    else if ('([{'.includes(c)) d++;
+    else if (')]}'.includes(c) && --d === 0) close = i;
+  }
+  if (line.length - close > 2) return line; // скобка не в конце строки (…).loc[…] — перенос только запутает
+  const cuts = [open, ...top.map(c => c.i), close];
+  const items = cuts.slice(1).map((end, k) => line.slice(cuts[k] + 1, end).trim());
+  return line.slice(0, open + 1) + '\n' + items.map(s => '    ' + s).join(',\n') + '\n' + line.slice(close);
+}
+
 function parseQuestions(text) {
   const questions = [];
   let cur = null;
@@ -63,7 +96,7 @@ function parseQuestions(text) {
       cur.answers.push({ text: line.slice(5).trim().replace(/\s+/g, ' '), isCorrect: cur.answers.length === 0 });
       last = 'a';
     } else if (cur && last === 'q') {
-      cur.question += '\n' + line;
+      cur.question += '\n' + formatCodeLine(line);
     } else if (cur && last === 'a') {
       cur.answers[cur.answers.length - 1].text += ' ' + line;
     }

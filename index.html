@@ -23,7 +23,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=2.3">
+  <link rel="stylesheet" href="styles.css?v=2.5">
 </head>
 
 <body>
@@ -138,6 +138,10 @@
               </button>
             </div>
             <p id="smart-hint" class="smart-hint hidden" role="status"></p>
+            <label class="recall-option">
+              <input type="checkbox" id="recall-first">
+              <span>Сначала вспомнить ответ — варианты по кнопке</span>
+            </label>
           </div>
 
           <p id="empty-bank-notice" class="empty-bank-notice hidden" role="status">Нет доступных вопросов</p>
@@ -162,7 +166,12 @@
 
         <div class="card question-card">
           <h2 id="question-text" class="question-text" tabindex="-1"></h2>
+          <pre id="question-code" class="question-code" hidden><code></code></pre>
           <p id="multi-hint" class="multi-hint hidden">Выберите несколько вариантов ответа</p>
+          <div class="answer-tools">
+            <button type="button" id="unsure-btn" class="unsure-btn" aria-pressed="false">Не уверен</button>
+          </div>
+          <button type="button" id="reveal-btn" class="btn btn-secondary reveal-btn hidden">Показать варианты</button>
           <div id="answers-container" class="answers-container"></div>
           <button type="button" id="confirm-btn" class="btn btn-primary btn-confirm hidden">Подтвердить ответ</button>
           <div id="feedback" class="feedback hidden" aria-live="polite"></div>
@@ -212,7 +221,7 @@
 
   <!-- Общий подвал с версией -->
   <footer id="app-footer" class="app-footer">
-    <span class="version-tag">v2.3</span>
+    <span class="version-tag">v2.5</span>
   </footer>
 
   <!-- Мобильная нижняя панель выбора предмета -->
@@ -259,21 +268,21 @@
     </div>
   </div>
 
-  <script src="hardware_isr221_questions.js?v=2.3"></script>
-  <script src="innovation_questions_new.js?v=2.3"></script>
-  <script src="questions.js?v=2.3"></script>
-  <script src="innovation_questions_v2.js?v=2.3"></script>
-  <script src="cpp_questions.js?v=2.3"></script>
-  <script src="winapi_questions.js?v=2.3"></script>
-  <script src="javascript_questions.js?v=2.3"></script>
-  <script src="tiad_questions.js?v=2.3"></script>
+  <script src="hardware_isr221_questions.js?v=2.5"></script>
+  <script src="innovation_questions_new.js?v=2.5"></script>
+  <script src="questions.js?v=2.5"></script>
+  <script src="innovation_questions_v2.js?v=2.5"></script>
+  <script src="cpp_questions.js?v=2.5"></script>
+  <script src="winapi_questions.js?v=2.5"></script>
+  <script src="javascript_questions.js?v=2.5"></script>
+  <script src="tiad_questions.js?v=2.5"></script>
 
   <!-- Firebase SDK -->
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
-  <script src="firebase-config.js?v=2.3"></script>
+  <script src="firebase-config.js?v=2.5"></script>
 
-  <script src="app.js?v=2.3"></script>
+  <script src="app.js?v=2.5"></script>
 </body>
 
 </html>

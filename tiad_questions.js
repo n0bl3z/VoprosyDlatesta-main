@@ -522,7 +522,7 @@ const tiadQuestions = [
   },
   {
     "id": 21,
-    "question": "Что выведет следующий код?\nstudents = [{\"id\": \"S01\", \"attendance\": 95, \"tasks\": 9}, {\"id\": \"S02\", \"attendance\": 60, \"tasks\": 4}, {\"id\": \"S05\", \"attendance\": 90, \"tasks\": 8}]\nselected = [s[\"id\"] for s in students if s[\"attendance\"] < 70 and s[\"tasks\"] < 5]\nprint(selected)",
+    "question": "Что выведет следующий код?\nstudents = [\n    {\"id\": \"S01\", \"attendance\": 95, \"tasks\": 9},\n    {\"id\": \"S02\", \"attendance\": 60, \"tasks\": 4},\n    {\"id\": \"S05\", \"attendance\": 90, \"tasks\": 8}\n]\nselected = [s[\"id\"] for s in students if s[\"attendance\"] < 70 and s[\"tasks\"] < 5]\nprint(selected)",
     "answers": [
       {
         "text": "['S02']",
@@ -548,7 +548,7 @@ const tiadQuestions = [
   },
   {
     "id": 22,
-    "question": "Что выведет следующий код?\nstudents = [{\"id\": \"S03\", \"attendance\": 80, \"tasks\": 7}, {\"id\": \"S04\", \"attendance\": 55, \"tasks\": 3}, {\"id\": \"S05\", \"attendance\": 90, \"tasks\": 8}]\nselected = [s[\"id\"] for s in students if s[\"attendance\"] < 85 or s[\"tasks\"] < 5]\nprint(selected)",
+    "question": "Что выведет следующий код?\nstudents = [\n    {\"id\": \"S03\", \"attendance\": 80, \"tasks\": 7},\n    {\"id\": \"S04\", \"attendance\": 55, \"tasks\": 3},\n    {\"id\": \"S05\", \"attendance\": 90, \"tasks\": 8}\n]\nselected = [s[\"id\"] for s in students if s[\"attendance\"] < 85 or s[\"tasks\"] < 5]\nprint(selected)",
     "answers": [
       {
         "text": "['S03', 'S04']",
@@ -574,7 +574,7 @@ const tiadQuestions = [
   },
   {
     "id": 23,
-    "question": "Какое число выведет следующий код?\nstudents = [{\"id\": \"S01\", \"attendance\": 95, \"tasks\": 9}, {\"id\": \"S02\", \"attendance\": 60, \"tasks\": 4}, {\"id\": \"S03\", \"attendance\": 80, \"tasks\": 7}, {\"id\": \"S05\", \"attendance\": 90, \"tasks\": 8}]\nselected = [s[\"id\"] for s in students if s[\"attendance\"] < 70 or s[\"tasks\"] < 8]\nprint(len(selected))",
+    "question": "Какое число выведет следующий код?\nstudents = [\n    {\"id\": \"S01\", \"attendance\": 95, \"tasks\": 9},\n    {\"id\": \"S02\", \"attendance\": 60, \"tasks\": 4},\n    {\"id\": \"S03\", \"attendance\": 80, \"tasks\": 7},\n    {\"id\": \"S05\", \"attendance\": 90, \"tasks\": 8}\n]\nselected = [s[\"id\"] for s in students if s[\"attendance\"] < 70 or s[\"tasks\"] < 8]\nprint(len(selected))",
     "answers": [
       {
         "text": "2",
@@ -600,7 +600,7 @@ const tiadQuestions = [
   },
   {
     "id": 24,
-    "question": "Что выведет следующий код?\nstudents = [{\"id\": \"S02\", \"attendance\": 60, \"tasks\": 4}, {\"id\": \"S03\", \"attendance\": 80, \"tasks\": 7}, {\"id\": \"S04\", \"attendance\": 55, \"tasks\": 3}]\nselected = [s[\"id\"] for s in students if s[\"attendance\"] <= 60 and s[\"tasks\"] <= 4]\nprint(selected)",
+    "question": "Что выведет следующий код?\nstudents = [\n    {\"id\": \"S02\", \"attendance\": 60, \"tasks\": 4},\n    {\"id\": \"S03\", \"attendance\": 80, \"tasks\": 7},\n    {\"id\": \"S04\", \"attendance\": 55, \"tasks\": 3}\n]\nselected = [s[\"id\"] for s in students if s[\"attendance\"] <= 60 and s[\"tasks\"] <= 4]\nprint(selected)",
     "answers": [
       {
         "text": "['S02', 'S04']",
@@ -1146,7 +1146,7 @@ const tiadQuestions = [
   },
   {
     "id": 45,
-    "question": "Что выведет следующий код?\nimport pandas as pd\ndf = pd.DataFrame({\"name\": [\"Айгерим\", \"Данияр\", \"Мадина\", \"Ерлан\"], \"age\": [20, 21, 19, 20], \"group\": [\"ИС-21\", \"ИС-21\", \"ИС-22\", \"ИС-22\"], \"score\": [85, 78, 92, None]})\nprint(df.shape)",
+    "question": "Что выведет следующий код?\nimport pandas as pd\ndf = pd.DataFrame({\n    \"name\": [\"Айгерим\", \"Данияр\", \"Мадина\", \"Ерлан\"],\n    \"age\": [20, 21, 19, 20],\n    \"group\": [\"ИС-21\", \"ИС-21\", \"ИС-22\", \"ИС-22\"],\n    \"score\": [85, 78, 92, None]\n})\nprint(df.shape)",
     "answers": [
       {
         "text": "(4, 4)",
@@ -1172,7 +1172,7 @@ const tiadQuestions = [
   },
   {
     "id": 46,
-    "question": "Какое число выведет следующий код?\nimport pandas as pd\ndf = pd.DataFrame({\"name\": [\"Айгерим\", \"Данияр\", \"Мадина\", \"Ерлан\"], \"score\": [85, 78, 92, None]})\nprint(df[\"score\"].count())",
+    "question": "Какое число выведет следующий код?\nimport pandas as pd\ndf = pd.DataFrame({\n    \"name\": [\"Айгерим\", \"Данияр\", \"Мадина\", \"Ерлан\"],\n    \"score\": [85, 78, 92, None]\n})\nprint(df[\"score\"].count())",
     "answers": [
       {
         "text": "3",
@@ -1198,7 +1198,7 @@ const tiadQuestions = [
   },
   {
     "id": 47,
-    "question": "Что выведет следующий код?\nimport pandas as pd\ndf = pd.DataFrame({\"group\": [\"ИС-21\", \"ИС-21\", \"ИС-22\", \"ИС-22\"], \"score\": [85, 78, 92, None]})\nprint(df.groupby(\"group\")[\"score\"].mean()[\"ИС-21\"])",
+    "question": "Что выведет следующий код?\nimport pandas as pd\ndf = pd.DataFrame({\n    \"group\": [\"ИС-21\", \"ИС-21\", \"ИС-22\", \"ИС-22\"],\n    \"score\": [85, 78, 92, None]\n})\nprint(df.groupby(\"group\")[\"score\"].mean()[\"ИС-21\"])",
     "answers": [
       {
         "text": "81.5",
@@ -1224,7 +1224,7 @@ const tiadQuestions = [
   },
   {
     "id": 48,
-    "question": "Что выведет следующий код?\nimport pandas as pd\ndf = pd.DataFrame({\"group\": [\"ИС-21\", \"ИС-21\", \"ИС-22\", \"ИС-22\"], \"score\": [85, 78, 92, None]})\nprint(df.groupby(\"group\")[\"score\"].mean()[\"ИС-22\"])",
+    "question": "Что выведет следующий код?\nimport pandas as pd\ndf = pd.DataFrame({\n    \"group\": [\"ИС-21\", \"ИС-21\", \"ИС-22\", \"ИС-22\"],\n    \"score\": [85, 78, 92, None]\n})\nprint(df.groupby(\"group\")[\"score\"].mean()[\"ИС-22\"])",
     "answers": [
       {
         "text": "92.0",
@@ -1796,7 +1796,7 @@ const tiadQuestions = [
   },
   {
     "id": 70,
-    "question": "Что выведет следующий код?\nstudents = [{'name': 'Айгерим', 'group': 'ИС-21'}, {'name': 'Данияр', 'group': 'ИС-21'}, {'name': 'Мадина', 'group': 'ИС-22'}]\nis22 = [s['name'] for s in students if s['group'] == 'ИС-22']\nprint(is22)",
+    "question": "Что выведет следующий код?\nstudents = [\n    {'name': 'Айгерим', 'group': 'ИС-21'},\n    {'name': 'Данияр', 'group': 'ИС-21'},\n    {'name': 'Мадина', 'group': 'ИС-22'}\n]\nis22 = [s['name'] for s in students if s['group'] == 'ИС-22']\nprint(is22)",
     "answers": [
       {
         "text": "['Мадина']",
@@ -1848,7 +1848,7 @@ const tiadQuestions = [
   },
   {
     "id": 72,
-    "question": "Какое число выведет следующий код?\nstudents = [{'group': 'ИС-21'}, {'group': 'ИС-21'}, {'group': 'ИС-22'}, {'group': 'ИС-22'}]\ngroups = {s['group'] for s in students}\nprint(len(groups))",
+    "question": "Какое число выведет следующий код?\nstudents = [\n    {'group': 'ИС-21'},\n    {'group': 'ИС-21'},\n    {'group': 'ИС-22'},\n    {'group': 'ИС-22'}\n]\ngroups = {s['group'] for s in students}\nprint(len(groups))",
     "answers": [
       {
         "text": "2",
@@ -3642,7 +3642,7 @@ const tiadQuestions = [
   },
   {
     "id": 141,
-    "question": "Сколько строк выведет следующий код?\nimport pandas as pd\ndf = pd.DataFrame({'name': ['Аня', 'Борис', 'Вера', 'Глеб', 'Дина'], 'age': [23, 31, 28, 45, 36], 'city': ['Москва', 'Казань', 'Омск', 'Москва', 'Казань']})\nprint(len(df[(df['age'] > 25) & (df['city'] == 'Москва')]))",
+    "question": "Сколько строк выведет следующий код?\nimport pandas as pd\ndf = pd.DataFrame({\n    'name': ['Аня', 'Борис', 'Вера', 'Глеб', 'Дина'],\n    'age': [23, 31, 28, 45, 36],\n    'city': ['Москва', 'Казань', 'Омск', 'Москва', 'Казань']\n})\nprint(len(df[(df['age'] > 25) & (df['city'] == 'Москва')]))",
     "answers": [
       {
         "text": "1",
@@ -3668,7 +3668,7 @@ const tiadQuestions = [
   },
   {
     "id": 142,
-    "question": "Что выведет следующий код?\nimport pandas as pd\ndf = pd.DataFrame({'name': ['Аня', 'Борис', 'Вера', 'Глеб', 'Дина'], 'age': [23, 31, 28, 45, 36]})\nprint(list(df.loc[1:3, 'name']), list(df.iloc[1:3, 0]))",
+    "question": "Что выведет следующий код?\nimport pandas as pd\ndf = pd.DataFrame({\n    'name': ['Аня', 'Борис', 'Вера', 'Глеб', 'Дина'],\n    'age': [23, 31, 28, 45, 36]\n})\nprint(list(df.loc[1:3, 'name']), list(df.iloc[1:3, 0]))",
     "answers": [
       {
         "text": "['Борис', 'Вера', 'Глеб'] ['Борис', 'Вера']",
@@ -3694,7 +3694,7 @@ const tiadQuestions = [
   },
   {
     "id": 143,
-    "question": "Что выведет следующий код?\nimport pandas as pd\ndf = pd.DataFrame({'name': ['Аня', 'Борис', 'Вера', 'Глеб', 'Дина'], 'salary': [90000, 120000, 70000, 200000, 110000]})\nprint(list(df.nsmallest(2, 'salary')['name']))",
+    "question": "Что выведет следующий код?\nimport pandas as pd\ndf = pd.DataFrame({\n    'name': ['Аня', 'Борис', 'Вера', 'Глеб', 'Дина'],\n    'salary': [90000, 120000, 70000, 200000, 110000]\n})\nprint(list(df.nsmallest(2, 'salary')['name']))",
     "answers": [
       {
         "text": "['Вера', 'Аня']",
@@ -4240,7 +4240,7 @@ const tiadQuestions = [
   },
   {
     "id": 164,
-    "question": "Какое число выведет следующий код?\nimport pandas as pd\ndf = pd.DataFrame({\"id\": [1, 2, 3, 4, 4, 5], \"name\": [\"Айдар\", \"Мадина\", \"Алия\", \"Данияр\", \"Данияр\", \"Ерлан\"]})\nprint(df.duplicated().sum(), df.duplicated(keep=False).sum())",
+    "question": "Какое число выведет следующий код?\nimport pandas as pd\ndf = pd.DataFrame({\n    \"id\": [1, 2, 3, 4, 4, 5],\n    \"name\": [\"Айдар\", \"Мадина\", \"Алия\", \"Данияр\", \"Данияр\", \"Ерлан\"]\n})\nprint(\n    df.duplicated().sum(),\n    df.duplicated(keep=False).sum()\n)",
     "answers": [
       {
         "text": "1 2",
@@ -4266,7 +4266,7 @@ const tiadQuestions = [
   },
   {
     "id": 165,
-    "question": "Какое число выведет следующий код?\nimport pandas as pd\nsalary = pd.Series([\"350000\", \"420000\", \"unknown\", \"390000\", \"-\"])\nsalary = pd.to_numeric(salary, errors=\"coerce\")\nprint(salary.isnull().sum())",
+    "question": "Какое число выведет следующий код?\nimport pandas as pd\nsalary = pd.Series([\n    \"350000\",\n    \"420000\",\n    \"unknown\",\n    \"390000\",\n    \"-\"\n])\nsalary = pd.to_numeric(salary, errors=\"coerce\")\nprint(salary.isnull().sum())",
     "answers": [
       {
         "text": "2",
@@ -4838,7 +4838,7 @@ const tiadQuestions = [
   },
   {
     "id": 187,
-    "question": "Что выведет следующий код?\nimport pandas as pd\ndf = pd.DataFrame({'region': ['Север', 'Юг', 'Юг', 'Север', 'Юг'], 'amount': [120, 200, 45, 110, 80]})\nprint(df.groupby('region')['amount'].sum()['Юг'])",
+    "question": "Что выведет следующий код?\nimport pandas as pd\ndf = pd.DataFrame({\n    'region': ['Север', 'Юг', 'Юг', 'Север', 'Юг'],\n    'amount': [120, 200, 45, 110, 80]\n})\nprint(df.groupby('region')['amount'].sum()['Юг'])",
     "answers": [
       {
         "text": "325",
@@ -4864,7 +4864,7 @@ const tiadQuestions = [
   },
   {
     "id": 188,
-    "question": "Что выведет следующий код?\nimport pandas as pd\ndf = pd.DataFrame({'region': ['Север', 'Юг', 'Юг', 'Север', 'Юг'], 'amount': [120, 200, 45, 110, 80]})\ndf['region_total'] = df.groupby('region')['amount'].transform('sum')\nprint(len(df), df['region_total'].iloc[0])",
+    "question": "Что выведет следующий код?\nimport pandas as pd\ndf = pd.DataFrame({\n    'region': ['Север', 'Юг', 'Юг', 'Север', 'Юг'],\n    'amount': [120, 200, 45, 110, 80]\n})\ndf['region_total'] = df.groupby('region')['amount'].transform('sum')\nprint(len(df), df['region_total'].iloc[0])",
     "answers": [
       {
         "text": "5 230",
@@ -4890,7 +4890,7 @@ const tiadQuestions = [
   },
   {
     "id": 189,
-    "question": "Сколько строк выведет следующий код?\nimport pandas as pd\ndf = pd.DataFrame({'region': ['Север', 'Юг', 'Юг', 'Север', 'Юг'], 'amount': [120, 200, 45, 110, 80]})\nprint(len(df.groupby('region').filter(lambda x: x['amount'].sum() > 250)))",
+    "question": "Сколько строк выведет следующий код?\nimport pandas as pd\ndf = pd.DataFrame({\n    'region': ['Север', 'Юг', 'Юг', 'Север', 'Юг'],\n    'amount': [120, 200, 45, 110, 80]\n})\nprint(len(df.groupby('region').filter(lambda x: x['amount'].sum() > 250)))",
     "answers": [
       {
         "text": "3",
@@ -6632,7 +6632,7 @@ const tiadQuestions = [
   },
   {
     "id": 256,
-    "question": "Какое число выведет следующий код?\nimport pandas as pd\nfrom mlxtend.frequent_patterns import apriori\ndf = pd.DataFrame({\"Хлеб\": [True, True, True, False], \"Молоко\": [True, False, True, True], \"Сыр\": [False, True, False, True]})\nprint(len(apriori(df, min_support=0.5)))",
+    "question": "Какое число выведет следующий код?\nimport pandas as pd\nfrom mlxtend.frequent_patterns import apriori\ndf = pd.DataFrame({\n    \"Хлеб\": [True, True, True, False],\n    \"Молоко\": [True, False, True, True],\n    \"Сыр\": [False, True, False, True]\n})\nprint(len(apriori(df, min_support=0.5)))",
     "answers": [
       {
         "text": "4",
@@ -6658,7 +6658,7 @@ const tiadQuestions = [
   },
   {
     "id": 257,
-    "question": "Какое число выведет следующий код?\nimport pandas as pd\nfrom mlxtend.frequent_patterns import apriori\ndf = pd.DataFrame({\"Хлеб\": [True, True, True, False], \"Молоко\": [True, False, True, True], \"Сыр\": [False, True, False, True]})\nprint(len(apriori(df, min_support=0.6)))",
+    "question": "Какое число выведет следующий код?\nimport pandas as pd\nfrom mlxtend.frequent_patterns import apriori\ndf = pd.DataFrame({\n    \"Хлеб\": [True, True, True, False],\n    \"Молоко\": [True, False, True, True],\n    \"Сыр\": [False, True, False, True]\n})\nprint(len(apriori(df, min_support=0.6)))",
     "answers": [
       {
         "text": "2",
@@ -6684,7 +6684,7 @@ const tiadQuestions = [
   },
   {
     "id": 258,
-    "question": "Что выведет следующий код?\nimport pandas as pd\ndf = pd.DataFrame({\"Хлеб\": [True, True, True, False, True], \"Молоко\": [True, False, True, True, True]})\nprint((df[\"Хлеб\"] & df[\"Молоко\"]).mean())",
+    "question": "Что выведет следующий код?\nimport pandas as pd\ndf = pd.DataFrame({\n    \"Хлеб\": [True, True, True, False, True],\n    \"Молоко\": [True, False, True, True, True]\n})\nprint((df[\"Хлеб\"] & df[\"Молоко\"]).mean())",
     "answers": [
       {
         "text": "0.6",
@@ -7256,7 +7256,7 @@ const tiadQuestions = [
   },
   {
     "id": 280,
-    "question": "Какое число выведет следующий код?\nimport pandas as pd\ndf = pd.DataFrame({'date': pd.to_datetime(['2026-01-05', '2026-01-20', '2026-02-03', '2026-02-17', '2026-03-10']), 'sales': [120, 80, 150, 90, 200]})\nprint(df[df['date'] >= '2026-02-01']['sales'].sum())",
+    "question": "Какое число выведет следующий код?\nimport pandas as pd\ndf = pd.DataFrame({\n    'date': pd.to_datetime(['2026-01-05', '2026-01-20', '2026-02-03', '2026-02-17', '2026-03-10']),\n    'sales': [120, 80, 150, 90, 200]\n})\nprint(df[df['date'] >= '2026-02-01']['sales'].sum())",
     "answers": [
       {
         "text": "440",
@@ -7828,7 +7828,7 @@ const tiadQuestions = [
   },
   {
     "id": 302,
-    "question": "Что выведет следующий код?\nimport pandas as pd\ncity = pd.Series([' Алматы', 'алматы', 'АЛМАТЫ ', 'Астана', 'астана '])\nprint(city.nunique(), city.str.strip().str.lower().nunique())",
+    "question": "Что выведет следующий код?\nimport pandas as pd\ncity = pd.Series([\n    ' Алматы',\n    'алматы',\n    'АЛМАТЫ ',\n    'Астана',\n    'астана '\n])\nprint(\n    city.nunique(),\n    city.str.strip().str.lower().nunique()\n)",
     "answers": [
       {
         "text": "5 2",
@@ -7854,7 +7854,7 @@ const tiadQuestions = [
   },
   {
     "id": 303,
-    "question": "Что выведет следующий код?\nimport pandas as pd\nemail = pd.Series(['dana@mail.ru', 'timur@gmail.com', 'erlan@mail.ru'])\nprint(email.str.split('@').str[1].tolist())",
+    "question": "Что выведет следующий код?\nimport pandas as pd\nemail = pd.Series([\n    'dana@mail.ru',\n    'timur@gmail.com',\n    'erlan@mail.ru'\n])\nprint(email.str.split('@').str[1].tolist())",
     "answers": [
       {
         "text": "['mail.ru', 'gmail.com', 'mail.ru']",
@@ -7880,7 +7880,7 @@ const tiadQuestions = [
   },
   {
     "id": 304,
-    "question": "Какое число выведет следующий код?\nimport pandas as pd\nage = pd.Series([17, 18, 25, 30, 45, 52])\ngroup = pd.cut(age, bins=[0, 18, 30, 45, 100], labels=['до 18', '19-30', '31-45', 'старше 45'])\nprint((group == '19-30').sum())",
+    "question": "Какое число выведет следующий код?\nimport pandas as pd\nage = pd.Series([17, 18, 25, 30, 45, 52])\ngroup = pd.cut(\n    age,\n    bins=[0, 18, 30, 45, 100],\n    labels=['до 18', '19-30', '31-45', 'старше 45']\n)\nprint((group == '19-30').sum())",
     "answers": [
       {
         "text": "2",
@@ -8478,7 +8478,7 @@ const tiadQuestions = [
   },
   {
     "id": 327,
-    "question": "Что выведет следующий код?\nimport numpy as np\nx = np.array([1, 2, 3, 4])\ny = np.array([8, 6, 4, 2])\nprint(np.corrcoef(x, y).shape, round(np.corrcoef(x, y)[0, 1], 2))",
+    "question": "Что выведет следующий код?\nimport numpy as np\nx = np.array([1, 2, 3, 4])\ny = np.array([8, 6, 4, 2])\nprint(\n    np.corrcoef(x, y).shape,\n    round(np.corrcoef(x, y)[0, 1], 2)\n)",
     "answers": [
       {
         "text": "(2, 2) -1.0",
@@ -9050,7 +9050,7 @@ const tiadQuestions = [
   },
   {
     "id": 349,
-    "question": "Что выведет следующий код?\nimport pandas as pd\ndf = pd.DataFrame({'group': ['ИС-21', 'ИС-22', 'ИС-23'], 'score': [80, 75, 90]})\ndf = pd.concat([df, df.iloc[[0, 1]]], ignore_index=True)\nprint(df.duplicated().sum(), df.drop_duplicates().shape)",
+    "question": "Что выведет следующий код?\nimport pandas as pd\ndf = pd.DataFrame({\n    'group': ['ИС-21', 'ИС-22', 'ИС-23'],\n    'score': [80, 75, 90]\n})\ndf = pd.concat([df, df.iloc[[0, 1]]], ignore_index=True)\nprint(df.duplicated().sum(), df.drop_duplicates().shape)",
     "answers": [
       {
         "text": "2 (3, 2)",
@@ -9076,7 +9076,7 @@ const tiadQuestions = [
   },
   {
     "id": 350,
-    "question": "Что выведет следующий код?\nimport pandas as pd\ndf = pd.DataFrame({'group': ['ИС-21', 'ИС-22', 'ИС-21', 'ИС-22', 'ИС-21'], 'score': [80, 70, 90, 76, 85]})\nprint(df.groupby('group')['score'].agg(['mean', 'count']).loc['ИС-21'].tolist())",
+    "question": "Что выведет следующий код?\nimport pandas as pd\ndf = pd.DataFrame({\n    'group': ['ИС-21', 'ИС-22', 'ИС-21', 'ИС-22', 'ИС-21'],\n    'score': [80, 70, 90, 76, 85]\n})\nprint(df.groupby('group')['score'].agg(['mean', 'count']).loc['ИС-21'].tolist())",
     "answers": [
       {
         "text": "[85.0, 3.0]",

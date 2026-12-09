@@ -63,12 +63,14 @@ await shot('results-retry', 390, 844);
 let p = await progress();
 const entries = Object.values(p);
 assert.equal(entries.length, 40);
-assert.equal(entries.filter(e => e.box === 0).length, 20);
+const fixed = entries.filter(e => e.box === 0);
+assert.equal(fixed.length, 20);
+assert.ok(fixed.every(e => Math.abs(e.due - Date.now() - 30 * 60000) < 120000), 'confident mistakes fixed in the attempt due in ~30 min');
 const right = entries.filter(e => e.box === 1);
 assert.equal(right.length, 20);
 assert.ok(right.every(e => Math.abs(e.due - Date.now() - 300 * 60000) < 120000), 'confident correct answers due in ~5 h');
 
-// retry mistakes: exactly the 20 wrong questions, all answered correctly now
+// retry mistakes: exactly the 20 wrong questions, all answered correctly now (too early → schedule unchanged)
 await ev(`document.getElementById('retry-wrong-btn').click()`); await sleep(300);
 assert.equal(await ev(`document.getElementById('total-questions').textContent`), '20');
 const retryQs = await ev(`state.questions.map(q => q.question)`);
@@ -76,12 +78,12 @@ assert.deepEqual([...retryQs].sort(), [...wrong1].sort());
 await runQuiz(true);
 assert.equal(await ev(`document.getElementById('retry-wrong-btn').classList.contains('hidden')`), true);
 p = await progress();
-assert.equal(Object.values(p).filter(e => e.box === 0).length, 0);
+assert.deepEqual(Object.values(p).filter(e => e.box === 0), fixed, 'early correct answers do not move the schedule');
 
 // make one remembered question due, one stays wrong → next smart quiz must include them
 const [dueQ, wrongQ] = Object.keys(p);
 await ev(`(() => { const p = JSON.parse(localStorage.getItem('progress:javascript'));
-  p[${JSON.stringify(dueQ)}].due = Date.now() - 1000; p[${JSON.stringify(wrongQ)}] = { box: 0, due: Date.now() };
+  p[${JSON.stringify(dueQ)}] = { box: 1, due: Date.now() - 1000 }; p[${JSON.stringify(wrongQ)}] = { box: 0, due: Date.now() };
   localStorage.setItem('progress:javascript', JSON.stringify(p)); })()`);
 await ev(`document.getElementById('choose-subject-btn').click()`); await sleep(300);
 await ev(`showScreen('start')`);
@@ -96,12 +98,24 @@ assert.ok(smartQs.includes(dueQ) && smartQs.includes(wrongQ), 'due + mistake inc
 const seen = new Set(Object.keys(p));
 assert.equal(smartQs.filter(q => seen.has(q)).length, 2, 'others are new');
 
-// «Угадал»: a correct answer marked as a guess goes back to box 0 and is re-asked in this attempt
-const guessKey = await ev(`(() => { document.querySelector('#answers-container .answer-btn[data-correct="true"]').click();
-  document.querySelector('.guess-btn').click(); return questionKey(state.questions[state.currentIndex]); })()`);
+// «Не уверен» + correct answer = a guess: back to box 0 and re-asked in this attempt
+const guessKey = await ev(`(() => { document.getElementById('unsure-btn').click();
+  document.querySelector('#answers-container .answer-btn[data-correct="true"]').click();
+  return questionKey(state.questions[state.currentIndex]); })()`);
 assert.equal((await progress())[guessKey].box, 0);
 assert.equal(await ev(`state.questions.length`), 41);
 assert.equal(await ev(`state.questions[6].reask && questionKey(state.questions[6])`), guessKey);
+assert.equal(await ev(`state.questions[6].confidentError`), false);
+assert.equal(await ev(`document.getElementById('current-score').textContent`), '1', 'a guessed answer still scores');
+
+// «Сначала вспомнить»: options hidden until the button, setting remembered
+await ev(`document.getElementById('recall-first').click(); renderQuestion()`);
+assert.equal(await ev(`localStorage.getItem('recallFirst')`), '1');
+assert.equal(await ev(`document.getElementById('answers-container').classList.contains('hidden')`), true);
+await shot('recall-first', 390, 844);
+await ev(`document.getElementById('reveal-btn').click()`);
+assert.equal(await ev(`document.getElementById('answers-container').classList.contains('hidden')`), false);
+assert.equal(await ev(`document.getElementById('reveal-btn').classList.contains('hidden')`), true);
 // slow answer = unsure: back in ~3 h (next visit), box does not grow
 await ev(`state.wrongQuestions = []; recordAnswer(getSubjectQuestionsPool('javascript').find(q => questionKey(q) === ${JSON.stringify(dueQ)}), 'hard')`);
 const hardEntry = (await progress())[dueQ];
