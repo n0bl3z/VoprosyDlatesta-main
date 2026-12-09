@@ -23,7 +23,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=2.2">
+  <link rel="stylesheet" href="styles.css?v=2.3">
 </head>
 
 <body>
@@ -119,8 +119,8 @@
               <span id="info-points-label" class="info-label">балла за ответ</span>
             </div>
             <div class="info-item">
-              <span id="info-time" class="info-value">45</span>
-              <span id="info-time-label" class="info-label">минут</span>
+              <span class="info-value">∞</span>
+              <span class="info-label">без таймера</span>
             </div>
           </div>
 
@@ -128,15 +128,11 @@
           <div id="quiz-mode-selector" class="quiz-mode-selector">
             <p id="mode-selector-label" class="mode-title">Режим теста</p>
             <div class="mode-buttons" role="radiogroup" aria-labelledby="mode-selector-label">
-              <button type="button" id="mode-normal" class="mode-btn active" role="radio" aria-checked="true" data-mode="normal">
-                <span class="mode-radio" aria-hidden="true"></span>
-                <span class="mode-label">40 вопросов с таймером</span>
-              </button>
               <button type="button" id="mode-all" class="mode-btn" role="radio" aria-checked="false" data-mode="all">
                 <span class="mode-radio" aria-hidden="true"></span>
                 <span class="mode-label">Все вопросы без таймера</span>
               </button>
-              <button type="button" id="mode-smart" class="mode-btn" role="radio" aria-checked="false" data-mode="smart">
+              <button type="button" id="mode-smart" class="mode-btn active" role="radio" aria-checked="true" data-mode="smart">
                 <span class="mode-radio" aria-hidden="true"></span>
                 <span class="mode-label">Умное повторение</span>
               </button>
@@ -157,7 +153,6 @@
         <div class="card quiz-header">
           <div class="progress-info">
             <span class="progress-counter">Вопрос <span id="current-question">1</span> из <span id="total-questions">40</span></span>
-            <span id="timer-display" class="timer-display"><span id="timer">45:00</span></span>
             <span class="score-display">Верно: <span id="current-score">0</span></span>
           </div>
           <div class="progress-bar" aria-hidden="true">
@@ -217,7 +212,7 @@
 
   <!-- Общий подвал с версией -->
   <footer id="app-footer" class="app-footer">
-    <span class="version-tag">v2.2</span>
+    <span class="version-tag">v2.3</span>
   </footer>
 
   <!-- Мобильная нижняя панель выбора предмета -->
@@ -264,21 +259,21 @@
     </div>
   </div>
 
-  <script src="hardware_isr221_questions.js?v=2.2"></script>
-  <script src="innovation_questions_new.js?v=2.2"></script>
-  <script src="questions.js?v=2.2"></script>
-  <script src="innovation_questions_v2.js?v=2.2"></script>
-  <script src="cpp_questions.js?v=2.2"></script>
-  <script src="winapi_questions.js?v=2.2"></script>
-  <script src="javascript_questions.js?v=2.2"></script>
-  <script src="tiad_questions.js?v=2.2"></script>
+  <script src="hardware_isr221_questions.js?v=2.3"></script>
+  <script src="innovation_questions_new.js?v=2.3"></script>
+  <script src="questions.js?v=2.3"></script>
+  <script src="innovation_questions_v2.js?v=2.3"></script>
+  <script src="cpp_questions.js?v=2.3"></script>
+  <script src="winapi_questions.js?v=2.3"></script>
+  <script src="javascript_questions.js?v=2.3"></script>
+  <script src="tiad_questions.js?v=2.3"></script>
 
   <!-- Firebase SDK -->
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
-  <script src="firebase-config.js?v=2.2"></script>
+  <script src="firebase-config.js?v=2.3"></script>
 
-  <script src="app.js?v=2.2"></script>
+  <script src="app.js?v=2.3"></script>
 </body>
 
 </html>

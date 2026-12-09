@@ -1,6 +1,6 @@
 /**
  * Приложение теста для самооценивания
- * Выбирает 40 случайных вопросов и подсчитывает баллы
+ * Умное повторение по 40 вопросов (или все вопросы) без таймера, подсчёт баллов
  * Поддержка вопросов с несколькими правильными ответами
  * Отправка результатов в Discord
  */
@@ -10,7 +10,6 @@
 // ============================================
 
 const QUESTIONS_PER_TEST = 40;
-const TIMER_MINUTES = 45;
 const SUBJECT_STORAGE_KEY = 'selectedSubject';
 
 // Discord Webhook URL — замените на свой
@@ -57,8 +56,6 @@ const state = {
   answered: false,
   selectedAnswers: [],
   isMultiAnswer: false,
-  timeRemaining: 0,
-  timerInterval: null,
   startTime: null,
   userName: null,
   userId: null,
@@ -66,7 +63,7 @@ const state = {
   selectedSubject: 'hardware',
   isQuizActive: false,
   isSecretMode: false,
-  quizMode: 'normal' // 'normal' = 40 вопросов с таймером, 'all' = все вопросы без таймера
+  quizMode: 'smart' // 'smart' = умное повторение по 40 вопросов, 'all' = все вопросы
 };
 
 // Безопасная работа с localStorage
@@ -108,11 +105,27 @@ function getSubjectQuestionsPool(subjectKey) {
 
 // ============================================
 // Интервальное повторение
-// Ошибка → вопрос нужно повторить сразу; верный ответ → вопрос вернётся
-// через растущий интервал (30 мин → 1 ч → 2 ч → 3 ч → … → 6 ч, дальше каждые 6 ч)
+// Под реальное использование: готовятся за 2–3 дня до экзамена, заходят 2–3 раза в день,
+// за попытку 40 вопросов. Попыток всего ~6–9, этого едва хватает, чтобы увидеть весь банк,
+// поэтому уверенно отвеченное откладываем на несколько часов, а место отдаём ошибкам и новым.
+// Ошибка или «Угадал» → в начале следующей попытки (и ещё раз в этой же);
+// верно, но долго думал → через 3 ч, то есть в следующий заход;
+// уверенно верно → 5 ч → 1 день → 2 дня; выученные тоже возвращаются по сроку,
+// а если ошибок, сроков и новых не осталось — добирают попытку до 40
 // ============================================
 
-const REVIEW_INTERVALS_MIN = [30, 60, 120, 180, 240, 300, 360];
+const REVIEW_INTERVALS_MIN = [300, 1440, 2880];
+const HARD_INTERVAL_MIN = 180;
+const LEARNED_BOX = 2; // выучен после 2 уверенных верных ответов подряд
+const REASK_GAP = 5; // ошибку переспрашиваем в этой же попытке через 5 вопросов
+const WRONG_PAUSE_MS = 2500; // после ошибки «Далее» включается не сразу — время прочитать верный ответ
+
+// Ожидаемое время ответа: ~17 знаков/с на чтение вопроса и вариантов + 3 с на выбор.
+// Верный ответ дольше двух таких сроков считаем неуверенным.
+function isSlowAnswer(question, ms) {
+  const chars = question.question.length + question.answers.reduce((n, a) => n + a.text.length, 0);
+  return ms > 2 * (3000 + chars * 60);
+}
 
 // В банках встречаются дубли текста (иногда с другим правильным ответом), поэтому ключ — текст + верные ответы
 function questionKey(q) {
@@ -123,7 +136,7 @@ function progressStorageKey(subjectKey) {
   return 'progress:' + subjectKey;
 }
 
-// { [текст вопроса]: { box: 0..5, due: timestamp } }, box 0 = последняя попытка с ошибкой
+// { [ключ вопроса]: { box, due: timestamp } }, box 0 = последний ответ с ошибкой
 function loadProgress(subjectKey) {
   try {
     return JSON.parse(storageGet(progressStorageKey(subjectKey))) || {};
@@ -132,31 +145,75 @@ function loadProgress(subjectKey) {
   }
 }
 
-function recordAnswer(question, isCorrect) {
+// grade: 'good' — уверенно верно, 'hard' — верно, но долго, 'again' — ошибка или «Угадал»
+function recordAnswer(question, grade) {
+  const original = question.original || question;
+  if (grade === 'again' && !state.wrongQuestions.includes(original)) state.wrongQuestions.push(original);
+  if (question.reask) return; // повтор внутри попытки не двигает расписание
   const progress = loadProgress(state.selectedSubject);
   const key = questionKey(question);
   const entry = progress[key] || { box: 0 };
-  if (isCorrect) {
-    entry.box = Math.min(entry.box + 1, REVIEW_INTERVALS_MIN.length);
-    entry.due = Date.now() + REVIEW_INTERVALS_MIN[entry.box - 1] * 60000;
-  } else {
+  if (grade === 'again') {
     entry.box = 0;
     entry.due = Date.now();
-    state.wrongQuestions.push(question);
+  } else if (grade === 'hard') {
+    entry.box = Math.max(entry.box, 1);
+    entry.due = Date.now() + HARD_INTERVAL_MIN * 60000;
+  } else {
+    entry.box = Math.min(entry.box + 1, REVIEW_INTERVALS_MIN.length);
+    entry.due = Date.now() + REVIEW_INTERVALS_MIN[entry.box - 1] * 60000;
   }
   progress[key] = entry;
   storageSet(progressStorageKey(state.selectedSubject), JSON.stringify(progress));
 }
 
+// Вставить копию вопроса через REASK_GAP вопросов, чтобы ответить верно ещё в этой попытке
+function scheduleReask(question) {
+  const copy = { ...question, reask: true, original: question.original || question };
+  state.questions.splice(Math.min(state.currentIndex + 1 + REASK_GAP, state.questions.length), 0, copy);
+  elements.totalQuestions.textContent = state.questions.length;
+  elements.nextBtn.textContent = 'Следующий вопрос';
+}
+
+// Итог ответа: расписание, повтор в попытке, счёт и пояснение
+function finishAnswer(question, isCorrect, message) {
+  const slow = isCorrect && isSlowAnswer(question, Date.now() - state.questionShownAt);
+  recordAnswer(question, !isCorrect ? 'again' : slow ? 'hard' : 'good');
+  if (!isCorrect) {
+    scheduleReask(question);
+    showFeedback(false, message + ' Вопрос вернётся через несколько вопросов.');
+    setTimeout(() => { if (state.questions[state.currentIndex] === question) elements.nextBtn.disabled = false; }, WRONG_PAUSE_MS);
+    return;
+  }
+  if (!question.reask) {
+    state.score++;
+    elements.currentScore.textContent = state.score;
+  }
+  showFeedback(true, message + (slow ? ' Долго думали — вопрос вернётся раньше.' : ''));
+  const guessBtn = document.createElement('button');
+  guessBtn.type = 'button';
+  guessBtn.className = 'guess-btn';
+  guessBtn.textContent = 'Угадал';
+  guessBtn.addEventListener('click', () => {
+    recordAnswer(question, 'again');
+    scheduleReask(question);
+    guessBtn.disabled = true;
+    guessBtn.textContent = 'Вопрос вернётся';
+  }, { once: true });
+  elements.feedback.appendChild(guessBtn);
+  elements.nextBtn.disabled = false;
+}
+
 // Раскладка пула без дублей: ошибки, пора повторить (срок вышел), новые, отложенные (срок не вышел)
 function classifyPool(pool, progress, now = Date.now()) {
-  const groups = { mistakes: [], due: [], fresh: [], later: [] };
+  const groups = { mistakes: [], due: [], fresh: [], later: [], learned: 0 };
   const seen = new Set();
   pool.forEach(q => {
     const key = questionKey(q);
     if (seen.has(key)) return;
     seen.add(key);
     const entry = progress[key];
+    if (entry?.box >= LEARNED_BOX) groups.learned++;
     if (!entry) groups.fresh.push(q);
     else if (entry.box === 0) groups.mistakes.push(q);
     else if (entry.due <= now) groups.due.push(q);
@@ -195,8 +252,6 @@ const elements = {
   currentQuestion: document.getElementById('current-question'),
   totalQuestions: document.getElementById('total-questions'),
   currentScore: document.getElementById('current-score'),
-  timer: document.getElementById('timer'),
-  timerDisplay: document.getElementById('timer-display'),
   progressFill: document.getElementById('progress-fill'),
   questionText: document.getElementById('question-text'),
   answersContainer: document.getElementById('answers-container'),
@@ -250,8 +305,6 @@ const elements = {
   infoQuestionsLabel: document.getElementById('info-questions-label'),
   infoPoints: document.getElementById('info-points'),
   infoPointsLabel: document.getElementById('info-points-label'),
-  infoTime: document.getElementById('info-time'),
-  infoTimeLabel: document.getElementById('info-time-label'),
   // Элементы для режима теста
   quizModeSelector: document.getElementById('quiz-mode-selector'),
   modeButtons: document.querySelectorAll('.mode-btn')
@@ -439,7 +492,7 @@ function sendResultsToDiscord(score, correct, wrong, percent, totalQuestions) {
 
   // Режим теста
   const modeText = state.isRetry ? 'Повтор ошибок'
-    : { all: 'Все вопросы', smart: 'Умное повторение' }[state.quizMode] || '40 вопросов';
+    : { all: 'Все вопросы', smart: 'Умное повторение' }[state.quizMode];
 
   const payload = {
     embeds: [{
@@ -535,54 +588,6 @@ function toggleTheme() {
 }
 
 // ============================================
-// Таймер
-// ============================================
-
-function startTimer() {
-  state.timeRemaining = TIMER_MINUTES * 60;
-  elements.timerDisplay = elements.timer.parentElement;
-  updateTimerDisplay();
-
-  state.timerInterval = setInterval(() => {
-    state.timeRemaining--;
-    updateTimerDisplay();
-
-    if (state.timeRemaining <= 0) {
-      clearInterval(state.timerInterval);
-      timeUp();
-    }
-  }, 1000);
-}
-
-function updateTimerDisplay() {
-  const minutes = Math.floor(state.timeRemaining / 60);
-  const seconds = state.timeRemaining % 60;
-  elements.timer.textContent = `${minutes}:${seconds.toString().padStart(2, '0')}`;
-
-  if (elements.timerDisplay) {
-    elements.timerDisplay.classList.remove('warning', 'danger');
-
-    if (state.timeRemaining <= 60) {
-      elements.timerDisplay.classList.add('danger');
-    } else if (state.timeRemaining <= 300) {
-      elements.timerDisplay.classList.add('warning');
-    }
-  }
-}
-
-function stopTimer() {
-  if (state.timerInterval) {
-    clearInterval(state.timerInterval);
-    state.timerInterval = null;
-  }
-}
-
-function timeUp() {
-  stopTimer();
-  showResults();
-}
-
-// ============================================
 // Утилиты
 // ============================================
 
@@ -593,11 +598,6 @@ function shuffleArray(array) {
     [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
   }
   return shuffled;
-}
-
-function getRandomItems(array, n) {
-  const shuffled = shuffleArray(array);
-  return shuffled.slice(0, Math.min(n, shuffled.length));
 }
 
 function showScreen(screenName, options = {}) {
@@ -663,15 +663,13 @@ function initQuiz(presetQuestions) {
     console.log('🔓 Secret mode: using v2 questions');
   }
 
-  // Режим 'all' — берём все вопросы (перемешанные), иначе рандомные 40
+  // Режим 'all' — все вопросы (перемешанные), иначе 40 вопросов умного повторения
   if (isRetry) {
     state.questions = shuffleArray(presetQuestions);
   } else if (state.quizMode === 'all') {
     state.questions = shuffleArray([...questionsPool]); // Все вопросы в случайном порядке
-  } else if (state.quizMode === 'smart') {
-    state.questions = buildSmartQuiz(questionsPool, loadProgress(state.selectedSubject), QUESTIONS_PER_TEST);
   } else {
-    state.questions = getRandomItems(questionsPool, QUESTIONS_PER_TEST);
+    state.questions = buildSmartQuiz(questionsPool, loadProgress(state.selectedSubject), QUESTIONS_PER_TEST);
   }
 
   state.isRetry = isRetry;
@@ -698,18 +696,6 @@ function initQuiz(presetQuestions) {
   elements.currentScore.textContent = '0';
 
   showScreen('quiz');
-
-  // В режиме 'all' и при повторе ошибок — без таймера
-  if (state.quizMode === 'all' || isRetry) {
-    elements.timer.textContent = '∞'; // Бесконечность
-    elements.timer.setAttribute('aria-label', 'Без таймера');
-    if (elements.timerDisplay) {
-      elements.timerDisplay.classList.remove('warning', 'danger');
-    }
-  } else {
-    elements.timer.removeAttribute('aria-label');
-    startTimer();
-  }
 
   renderQuestion();
 }
@@ -742,6 +728,7 @@ function renderQuestion() {
   state.isMultiAnswer = isMultiAnswerQuestion(question);
   state.selectedAnswers = [];
   state.answered = false;
+  state.questionShownAt = Date.now();
 
   const progress = ((state.currentIndex) / state.questions.length) * 100;
   elements.currentQuestion.textContent = state.currentIndex + 1;
@@ -830,19 +817,11 @@ function handleSingleAnswerClick(btn, answer) {
     }
   });
 
-  recordAnswer(state.questions[state.currentIndex], answer.isCorrect);
-
-  if (answer.isCorrect) {
-    state.score++;
-    elements.currentScore.textContent = state.score;
-    showFeedback(true, 'Правильно!');
-  } else {
+  if (!answer.isCorrect) {
     btn.classList.add('wrong');
     setAnswerStatus(btn, 'wrong');
-    showFeedback(false, 'Неправильно');
   }
-
-  elements.nextBtn.disabled = false;
+  finishAnswer(state.questions[state.currentIndex], answer.isCorrect, answer.isCorrect ? 'Правильно!' : 'Неправильно.');
 }
 
 function handleMultiAnswerClick(btn, answer, index) {
@@ -895,19 +874,11 @@ function confirmMultiAnswer() {
     selectedCorrect.length === correctAnswers.length &&
     selectedWrong.length === 0;
 
-  recordAnswer(state.questions[state.currentIndex], isFullyCorrect);
-
-  if (isFullyCorrect) {
-    state.score++;
-    elements.currentScore.textContent = state.score;
-    showFeedback(true, 'Правильно! Все ответы верны.');
-  } else if (selectedCorrect.length > 0 && selectedWrong.length === 0) {
-    showFeedback(false, `Частично верно. Вы выбрали ${selectedCorrect.length} из ${correctAnswers.length} правильных.`);
-  } else {
-    showFeedback(false, 'Неправильно');
-  }
-
-  elements.nextBtn.disabled = false;
+  const message = isFullyCorrect ? 'Правильно! Все ответы верны.'
+    : selectedCorrect.length > 0 && selectedWrong.length === 0
+      ? `Частично верно. Вы выбрали ${selectedCorrect.length} из ${correctAnswers.length} правильных.`
+      : 'Неправильно.';
+  finishAnswer(state.questions[state.currentIndex], isFullyCorrect, message);
 }
 
 function showFeedback(isCorrect, message) {
@@ -937,7 +908,6 @@ function goToNext() {
 }
 
 function showResults() {
-  stopTimer();
   state.isQuizActive = false;
   if (elements.subjectSwitcher) {
     elements.subjectSwitcher.classList.remove('disabled');
@@ -950,7 +920,7 @@ function showResults() {
   elements.restartBtn.classList.toggle('btn-primary', wrongLeft === 0);
   elements.restartBtn.classList.toggle('btn-secondary', wrongLeft > 0);
 
-  const total = state.questions.length;
+  const total = state.questions.filter(q => !q.reask).length; // повторы внутри попытки в счёт не идут
   const correct = state.score;
   const wrong = total - correct;
   const percent = Math.round((correct / total) * 100);
@@ -1095,13 +1065,16 @@ function updateStartInfo() {
     if (isSmart) {
       const g = classifyPool(getSubjectQuestionsPool(state.selectedSubject), loadProgress(state.selectedSubject));
       const next = g.later[0] && loadProgress(state.selectedSubject)[questionKey(g.later[0])].due;
-      const nextText = next ? ` · следующий повтор в ${new Date(next).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}` : '';
+      const sameDay = next && new Date(next).toDateString() === new Date().toDateString();
+      const nextText = next ? ` · следующий повтор ${new Date(next).toLocaleString('ru-RU',
+        sameDay ? { hour: '2-digit', minute: '2-digit' } : { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}` : '';
       elements.smartHint.textContent =
-        `Ошибок: ${g.mistakes.length} · пора повторить: ${g.due.length} · новых: ${g.fresh.length}${nextText}`;
+        `Выучено: ${g.learned} из ${g.mistakes.length + g.due.length + g.fresh.length + g.later.length} · ` +
+        `ошибок: ${g.mistakes.length} · пора повторить: ${g.due.length} · новых: ${g.fresh.length}${nextText}`;
     }
   }
 
-  if (!elements.infoQuestions || !elements.infoPoints || !elements.infoTime) return;
+  if (!elements.infoQuestions || !elements.infoPoints) return;
 
   if (state.quizMode === 'all') {
     elements.infoQuestions.textContent = poolLength;
@@ -1110,8 +1083,6 @@ function updateStartInfo() {
     }
     elements.infoPoints.textContent = '%';
     if (elements.infoPointsLabel) elements.infoPointsLabel.textContent = 'результат';
-    elements.infoTime.textContent = '∞';
-    if (elements.infoTimeLabel) elements.infoTimeLabel.textContent = 'без таймера';
   } else {
     const count = poolLength > 0 ? Math.min(QUESTIONS_PER_TEST, poolLength) : 0;
     const pts = count > 0 ? +(100 / count).toFixed(2) : 0;
@@ -1121,8 +1092,6 @@ function updateStartInfo() {
     }
     elements.infoPoints.textContent = formatNumberRu(pts);
     if (elements.infoPointsLabel) elements.infoPointsLabel.textContent = 'балла за ответ';
-    elements.infoTime.textContent = TIMER_MINUTES;
-    if (elements.infoTimeLabel) elements.infoTimeLabel.textContent = 'минут';
   }
 }
 
@@ -1387,7 +1356,6 @@ elements.modeButtons.forEach(btn => {
 // Функция выхода из теста
 function exitQuiz() {
   if (confirm('Вы уверены, что хотите выйти? Прогресс будет потерян.')) {
-    stopTimer();
     state.isQuizActive = false;
     if (elements.subjectSwitcher) {
       elements.subjectSwitcher.classList.remove('disabled');
