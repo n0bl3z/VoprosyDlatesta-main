@@ -29,6 +29,7 @@ const runQuiz = async (allCorrect = false) => ev(`(() => {
     const q = document.getElementById('question-text').textContent;
     const reask = state.questions[state.currentIndex].reask;
     const ok = ${allCorrect} || reask || i % 2 === 0;
+    state.questionShownAt = Date.now() - (2000 + questionChars(state.questions[state.currentIndex]) * 40); // обычный темп
     const btn = [...document.querySelectorAll('#answers-container .answer-btn')].find(b => b.dataset.correct === (ok ? 'true' : 'false'));
     btn.click(); if (!ok) wrong.push(q);
     const next = document.getElementById('next-btn'); next.disabled = false; // skip the pause after a mistake
@@ -129,8 +130,10 @@ assert.ok(!smartQs.includes(strongQ), 'strongly learned question skipped');
 const seen = new Set(Object.keys(p));
 assert.equal(smartQs.filter(q => seen.has(q)).length, 0, 'all new while unseen questions remain');
 
-// «Не уверен» + correct answer = a guess: S back to 1 h, re-asked in this attempt, still scores
-const guessKey = await ev(`(() => { document.getElementById('unsure-btn').click();
+// very slow correct answer = a guess: S back to 1 h, re-asked in this attempt, still scores
+// (no button any more: a correct answer after > 4× the usual time counts as a guess)
+const guessKey = await ev(`(() => { const q = state.questions[state.currentIndex];
+  state.questionShownAt = Date.now() - Math.min(170000, 5 * (3000 + questionChars(q) * 60));
   document.querySelector('#answers-container .answer-btn[data-correct="true"]').click();
   return questionKey(state.questions[state.currentIndex]); })()`);
 const guessed = (await progress())[guessKey];
@@ -147,8 +150,12 @@ await shot('recall-first', 390, 844);
 await ev(`document.getElementById('reveal-btn').click()`);
 assert.equal(await ev(`document.getElementById('answers-container').classList.contains('hidden')`), false);
 assert.equal(await ev(`document.getElementById('reveal-btn').classList.contains('hidden')`), true);
-assert.equal(await ev(`isSlowAnswer({ question: 'x'.repeat(100), answers: [{ text: 'y'.repeat(100) }] }, 60000)`), true);
-assert.equal(await ev(`isSlowAnswer({ question: 'x'.repeat(100), answers: [{ text: 'y'.repeat(100) }] }, 10000)`), false);
+// confidence from answer time: 200 chars → skim < 6 s, norm 15 s; personal norm = median of the last answers
+const speeds = await ev(`(() => { const q = { question: 'x'.repeat(100), answers: [{ text: 'y'.repeat(100) }] };
+  return [3000, 10000, 40000, 70000, 200000].map(ms => answerSpeed(q, ms, 1)).concat(answerSpeed(q, 40000, 2), answerSpeed(q, 4000, 1, true)); })()`);
+assert.deepEqual(speeds, ['skim', 'normal', 'slow', 'doubt', 'distracted', 'normal', 'normal']);
+assert.equal(await ev(`(() => { localStorage.setItem('answerPace', JSON.stringify([0.5, 0.7, 0.6, 0.9, 0.4, 0.8, 0.6, 0.5, 0.7, 0.6])); return personalPace(); })()`), 0.6);
+assert.equal(await ev(`(() => { localStorage.setItem('answerPace', '[0.3]'); return personalPace(); })()`), 1, 'too few answers → norm 1');
 
 // exam date from settings: stored per subject, an empty date means «not set»
 await ev(`(() => { const i = document.getElementById('exam-date'); i.value = ''; i.dispatchEvent(new Event('change')); })()`);

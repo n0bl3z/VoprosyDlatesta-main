@@ -1124,37 +1124,6 @@ body {
   gap: var(--space-2);
 }
 
-.answer-tools {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: var(--space-3);
-}
-
-/* Отмечают до ответа, если не уверены: верный ответ тогда считается угаданным */
-.unsure-btn {
-  min-height: 36px;
-  padding: 0 var(--space-3);
-  border: 1px solid var(--color-control-border);
-  border-radius: 999px;
-  background: transparent;
-  color: var(--color-muted);
-  font: inherit;
-  font-size: var(--text-sm);
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.unsure-btn[aria-pressed="true"] {
-  border-color: var(--color-warning);
-  background: var(--color-warning-bg);
-  color: var(--color-warning);
-}
-
-.unsure-btn:disabled {
-  cursor: default;
-  opacity: 0.6;
-}
-
 .reveal-btn {
   width: 100%;
   margin-top: var(--space-3);

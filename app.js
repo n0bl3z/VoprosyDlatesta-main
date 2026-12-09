@@ -132,11 +132,43 @@ const CONFIDENT_WRONG_PAUSE_MS = 4000;
 const REASK_GAP = 5; // ошибку переспрашиваем в этой же попытке через 5 вопросов
 const WRONG_PAUSE_MS = 2500; // после ошибки «Далее» включается не сразу — время прочитать верный ответ
 
-// Ожидаемое время ответа: ~17 знаков/с на чтение вопроса и вариантов + 3 с на выбор.
-// Верный ответ дольше двух таких сроков считаем неуверенным.
-function isSlowAnswer(question, ms) {
-  const chars = question.question.length + question.answers.reduce((n, a) => n + a.text.length, 0);
-  return ms > 2 * (3000 + chars * 60);
+// Уверенность по времени ответа — вместо кнопки «Не уверен», которую забывают нажимать.
+// Время мерим не в секундах, а в долях «нормы» для этого вопроса: 3 с + чтение текста со скоростью ~17 знаков/с
+// (вопрос с кодом на 300 знаков и вопрос на 40 знаков читаются по-разному).
+// Свою норму у каждого — медиана этих долей по последним 30 верным ответам (кто-то читает быстрее).
+//   быстрее, чем можно пробежать текст глазами (40 знаков/с) — «не дочитал», мог угадать → 'hard';
+//   до 2 своих норм — уверенно → 'good';
+//   2–4 нормы — долго думал → 'hard';
+//   больше 4 норм — сомневался и, скорее всего, угадал → 'again' (вопрос повторится в этой попытке);
+//   дольше 3 минут — отвлёкся, время не учитываем → 'hard'.
+const PACE_SAMPLES = 30;
+const PACE_MIN_SAMPLES = 10; // пока ответов мало, норма = 1
+const DISTRACTED_MS = 180000;
+
+// В режиме «Сначала вспомнить» вопрос уже прочитан до кнопки: считаем время с показа вариантов и только их текст
+const questionChars = (q, answersOnly = false) => (answersOnly ? 0 : q.question.length) + q.answers.reduce((n, a) => n + a.text.length, 0);
+
+function personalPace() {
+  let paces;
+  try { paces = JSON.parse(storageGet('answerPace')) || []; } catch (e) { paces = []; }
+  if (paces.length < PACE_MIN_SAMPLES) return 1;
+  const sorted = [...paces].sort((a, b) => a - b);
+  return sorted[Math.floor(sorted.length / 2)];
+}
+
+function rememberPace(pace) {
+  let paces;
+  try { paces = JSON.parse(storageGet('answerPace')) || []; } catch (e) { paces = []; }
+  storageSet('answerPace', JSON.stringify([...paces, pace].slice(-PACE_SAMPLES)));
+}
+
+// 'skim' | 'normal' | 'slow' | 'doubt' | 'distracted'
+function answerSpeed(question, ms, norm = personalPace(), answersOnly = false) {
+  const chars = questionChars(question, answersOnly);
+  if (ms > DISTRACTED_MS) return 'distracted';
+  if (ms < 1000 + chars * 25) return 'skim';
+  const pace = ms / (3000 + chars * 60) / norm;
+  return pace <= 2 ? 'normal' : pace <= 4 ? 'slow' : 'doubt';
 }
 
 // В банках встречаются дубли текста (иногда с другим правильным ответом), поэтому ключ — текст + верные ответы
@@ -268,7 +300,8 @@ function sendQuestionStat(subjectKey, q, wrong) {
 }
 
 // Анонимный журнал ответов для подбора параметров FSRS (tools/fit_fsrs.py):
-// reviewLog/<предмет>/<push-id> = { a: случайный id браузера (не связан с именем), q: хеш вопроса, t: время, g: 1–3 }
+// reviewLog/<предмет>/<push-id> = { a: случайный id браузера (не связан с именем), q: хеш вопроса, t: время, g: 1–3,
+//   ms: время ответа, c: длина текста вопроса }
 function anonId() {
   let id = storageGet('anonId');
   if (!id) {
@@ -278,10 +311,13 @@ function anonId() {
   return id;
 }
 
-function sendReviewLog(subjectKey, q, grade, time) {
+function sendReviewLog(subjectKey, q, grade, time, ms) {
   const db = firebaseDb();
   if (!db || storageGet('noStats') === '1') return;
-  db.ref('reviewLog/' + subjectKey).push({ a: anonId(), q: statsId(q), t: time, g: GRADE[grade] }).catch(() => {});
+  // ms и c (длина текста) — чтобы потом проверить по данным, насколько время ответа предсказывает память
+  const entry = { a: anonId(), q: statsId(q), t: time, g: GRADE[grade], c: questionChars(q) };
+  if (ms) entry.ms = ms;
+  db.ref('reviewLog/' + subjectKey).push(entry).catch(() => {});
 }
 
 // Стартовые оценки для вопроса без своей истории: шанс ответить верно и сложность (сглаживание Лапласа)
@@ -295,8 +331,8 @@ function questionPrior(subjectKey, q) {
 // Ответы и сбор попытки
 // ============================================
 
-// grade: 'good' — уверенно верно, 'hard' — верно, но долго, 'again' — ошибка или верно наугад («Не уверен»)
-function recordAnswer(question, grade, confidentError = false) {
+// grade: 'good' — уверенно верно, 'hard' — верно, но слишком быстро или долго, 'again' — ошибка или верно наугад
+function recordAnswer(question, grade, confidentError = false, ms = 0) {
   const original = question.original || question;
   if (grade === 'again' && !state.wrongQuestions.includes(original)) state.wrongQuestions.push(original);
   const subjectKey = state.selectedSubject;
@@ -304,7 +340,7 @@ function recordAnswer(question, grade, confidentError = false) {
   const key = questionKey(question);
   const now = Date.now();
   if (!progress[key] && !question.reask) sendQuestionStat(subjectKey, question, grade === 'again');
-  sendReviewLog(subjectKey, question, grade, now);
+  sendReviewLog(subjectKey, question, grade, now, ms);
   progress[key] = nextMemory(progress[key], grade, now, questionPrior(subjectKey, question), confidentError);
   storageSet(progressStorageKey(subjectKey), JSON.stringify(progress));
 }
@@ -318,25 +354,28 @@ function scheduleReask(question) {
 }
 
 // Итог ответа: память, повтор в попытке, счёт и пояснение
-// «Не уверен» отмечают до ответа; без отметки неуверенность угадываем по времени ответа
 function finishAnswer(question, isCorrect, message) {
-  const unsure = state.unsure;
-  elements.unsureBtn.disabled = true;
-  const slow = isCorrect && !unsure && isSlowAnswer(question, Date.now() - state.questionShownAt);
-  const confidentError = !isCorrect && !unsure;
-  recordAnswer(question, !isCorrect || unsure ? 'again' : slow ? 'hard' : 'good', confidentError);
+  const answersOnly = state.revealedAt > state.questionShownAt;
+  const ms = Date.now() - (answersOnly ? state.revealedAt : state.questionShownAt);
+  const speed = answerSpeed(question, ms, personalPace(), answersOnly);
+  const unsure = isCorrect && speed === 'doubt';
+  const confidentError = !isCorrect && (speed === 'normal' || speed === 'skim');
+  const grade = !isCorrect || unsure ? 'again' : speed === 'normal' ? 'good' : 'hard';
+  recordAnswer(question, grade, confidentError, ms);
   if (isCorrect && !question.reask) {
     state.score++;
     elements.currentScore.textContent = state.score;
+    if (speed !== 'distracted') rememberPace(ms / (3000 + questionChars(question, answersOnly) * 60));
   }
   if (isCorrect && !unsure) {
-    showFeedback(true, message + (slow ? ' Долго думали — вопрос вернётся раньше.' : ''));
+    const note = { skim: ' Очень быстро — если угадали, вопрос вернётся раньше.', slow: ' Долго думали — вопрос вернётся раньше.' }[speed] || '';
+    showFeedback(true, message + note);
     elements.nextBtn.disabled = false;
     return;
   }
   // ошибка или угаданный ответ: переспросим в этой попытке и дадим время прочитать верный ответ
   scheduleReask(question);
-  showFeedback(isCorrect, message + (isCorrect ? ' Вы не были уверены' : confidentError ? ' Уверенная ошибка — запомните верный ответ.' : '') +
+  showFeedback(isCorrect, message + (isCorrect ? ' Вы очень долго думали — похоже на догадку' : confidentError ? ' Уверенная ошибка — запомните верный ответ.' : '') +
     (isCorrect ? ' — вопрос вернётся через несколько вопросов.' : ' Вопрос вернётся через несколько вопросов.'));
   setTimeout(() => { if (state.questions[state.currentIndex] === question) elements.nextBtn.disabled = false; },
     confidentError ? CONFIDENT_WRONG_PAUSE_MS : WRONG_PAUSE_MS);
@@ -401,7 +440,6 @@ const elements = {
   progressFill: document.getElementById('progress-fill'),
   questionText: document.getElementById('question-text'),
   questionCode: document.querySelector('#question-code code'),
-  unsureBtn: document.getElementById('unsure-btn'),
   revealBtn: document.getElementById('reveal-btn'),
   recallFirst: document.getElementById('recall-first'),
   examDate: document.getElementById('exam-date'),
@@ -880,9 +918,6 @@ function renderQuestion() {
   state.selectedAnswers = [];
   state.answered = false;
   state.questionShownAt = Date.now();
-  state.unsure = false;
-  elements.unsureBtn.disabled = false;
-  elements.unsureBtn.setAttribute('aria-pressed', 'false');
   // «Сначала вспомни»: варианты скрыты, пока не попробуешь вспомнить ответ сам
   const recallFirst = elements.recallFirst.checked;
   elements.answersContainer.classList.toggle('hidden', recallFirst);
@@ -1147,15 +1182,10 @@ function showResults() {
 elements.startBtn.addEventListener('click', initQuiz);
 elements.nextBtn.addEventListener('click', goToNext);
 
-elements.unsureBtn.addEventListener('click', () => {
-  if (state.answered) return;
-  state.unsure = !state.unsure;
-  elements.unsureBtn.setAttribute('aria-pressed', String(state.unsure));
-});
-
 elements.revealBtn.addEventListener('click', () => {
   elements.answersContainer.classList.remove('hidden');
   elements.revealBtn.classList.add('hidden');
+  state.revealedAt = Date.now();
   if (state.isMultiAnswer) elements.confirmBtn.classList.remove('hidden');
   elements.answersContainer.querySelector('.answer-btn')?.focus();
 });
