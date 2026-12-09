@@ -943,6 +943,7 @@ body {
 }
 
 .question-text {
+  white-space: pre-line; /* переносы строк в коде вопросов */
   font-size: var(--text-lg);
   line-height: var(--leading-title);
   font-weight: 700;

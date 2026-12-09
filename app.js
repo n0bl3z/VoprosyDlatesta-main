@@ -43,6 +43,10 @@ const subjects = {
   javascript: {
     name: 'JavaScript',
     questions: typeof javascriptQuestions !== 'undefined' ? javascriptQuestions : []
+  },
+  tiad: {
+    name: 'Технологии интеллектуального анализа данных',
+    questions: typeof tiadQuestions !== 'undefined' ? tiadQuestions : []
   }
 };
 
