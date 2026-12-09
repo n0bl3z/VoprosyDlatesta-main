@@ -39,18 +39,48 @@ const progress = () => ev(`JSON.parse(localStorage.getItem('progress:javascript'
 
 await cdp('Runtime.enable'); await cdp('Page.enable');
 await cdp('Page.navigate', { url: 'file://' + page }); await sleep(1500);
-await ev(`localStorage.setItem('userName','Тест'); localStorage.setItem('userId','user_test'); localStorage.setItem('selectedSubject','javascript')`);
+const examDay = new Date(Date.now() + 2 * 86400000).toLocaleDateString('sv'); // YYYY-MM-DD через 2 дня
+await ev(`localStorage.setItem('userName','Тест'); localStorage.setItem('userId','user_test'); localStorage.setItem('selectedSubject','javascript');
+  localStorage.setItem('noStats','1'); localStorage.setItem('examDate:javascript','${examDay}')`); // тест не пишет в общую статистику
 await cdp('Page.reload'); await sleep(2000);
 await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+
+// pure model checks (FSRS-6 with default parameters)
+const m = await ev(`(() => {
+  const prior = { p: 0.5, d: 5.5 }, now = Date.now();
+  const S0 = FSRS_PARAMS[2], D0 = initD(3);
+  return {
+    r90: recallProb({ S: 5, last: now }, now + 5 * DAY),
+    first: nextMemory(undefined, 'good', now, prior),
+    sameDay: nextMemory({ S: S0, D: D0, last: now - 60000 }, 'good', now, prior).S,
+    onTime: nextMemory({ S: S0, D: D0, last: now - S0 * DAY }, 'good', now, prior).S,
+    hard: nextMemory({ S: S0, D: D0, last: now - S0 * DAY }, 'hard', now, prior).S,
+    lapse: nextMemory({ S: 10, D: 5, last: now - 10 * DAY }, 'again', now, prior, true),
+    migrated: [memoryOf({ box: 0, due: 1000 }), memoryOf({ box: 2, due: now }), memoryOf({ s: 12, d: 6, last: 5, wrong: false })],
+    gainFresh: reviewGain(undefined, now, now + 48 * HOUR, prior),
+    gainMistakeNextDay: reviewGain({ S: 0.04, D: 8, last: now - 26 * HOUR, wrong: true }, now, now + 48 * HOUR, prior),
+    gainJustLearned: reviewGain({ S: S0, D: D0, last: now - 60000 }, now, now + 48 * HOUR, prior),
+    gainStrong: reviewGain({ S: 30, D: 3, last: now - HOUR }, now, now + 48 * HOUR, prior),
+  }; })()`);
+assert.ok(Math.abs(m.r90 - 0.9) < 1e-9, 'R = 90% after S days');
+assert.equal(m.first.S, 2.3065); assert.ok(Math.abs(m.first.D - 2.118) < 0.01, 'FSRS initial S and D for Good');
+assert.equal(m.sameDay, 2.3065, 'same-day Good never lowers S and barely raises it');
+assert.ok(m.onTime > 10 && m.onTime < 13, 'on-time Good ≈ ×5 (with the guess correction)');
+assert.ok(m.hard > 2.3065 && m.hard < m.onTime, 'Hard grows S less');
+assert.ok(Math.abs(m.lapse.S - 0.6965) < 0.01 && m.lapse.wrong && Math.abs(m.lapse.D - 8.342) < 0.01, JSON.stringify(m.lapse));
+assert.deepEqual(m.migrated[0], { S: 1 / 24, D: 5, last: 1000, wrong: true });
+assert.equal(m.migrated[1].S, 1); assert.equal(m.migrated[2].S, 0.5);
+assert.ok(m.gainFresh > m.gainMistakeNextDay && m.gainMistakeNextDay > m.gainJustLearned && m.gainMistakeNextDay > m.gainStrong, JSON.stringify(m));
 
 await ev(`document.getElementById('mode-smart').click()`);
 const hint0 = await ev(`document.getElementById('smart-hint').textContent`);
 const unique = await ev(`new Set(getSubjectQuestionsPool('javascript').map(questionKey)).size`);
 assert.ok(unique < 420);
-assert.equal(hint0, `Выучено: 0 из ${unique} · ошибок: 0 · пора повторить: 0 · новых: ${unique}`);
+assert.match(hint0, new RegExp(`^Прогноз на экзамене \\d+ \\S+: ≈20 из 100 · помните к нему: 0 из ${unique} · ошибок: 0 · новых: ${unique}$`));
+assert.equal(await ev(`document.getElementById('exam-date').value`), examDay);
 await shot('smart-start', 390, 844);
 
-// attempt 1: 40 fresh questions, 20 right / 20 wrong
+// attempt 1: 40 fresh questions, 20 right / 20 wrong (confident errors), each mistake fixed on its re-ask
 await ev(`document.getElementById('start-btn').click()`); await sleep(300);
 const wrong1 = await runQuiz();
 assert.equal(wrong1.length, 20);
@@ -63,14 +93,12 @@ await shot('results-retry', 390, 844);
 let p = await progress();
 const entries = Object.values(p);
 assert.equal(entries.length, 40);
-const fixed = entries.filter(e => e.box === 0);
+const fixed = entries.filter(e => e.S < 1);
 assert.equal(fixed.length, 20);
-assert.ok(fixed.every(e => Math.abs(e.due - Date.now() - 30 * 60000) < 120000), 'confident mistakes fixed in the attempt due in ~30 min');
-const right = entries.filter(e => e.box === 1);
-assert.equal(right.length, 20);
-assert.ok(right.every(e => Math.abs(e.due - Date.now() - 300 * 60000) < 120000), 'confident correct answers due in ~5 h');
+assert.ok(fixed.every(e => e.S > 0.12 && e.S < 0.14 && !e.wrong), 'confident mistake → S/2, then same-day Good on the re-ask');
+assert.equal(entries.filter(e => e.S === 2.3065 && !e.wrong).length, 20, 'confident correct → FSRS initial S 2.3 days');
 
-// retry mistakes: exactly the 20 wrong questions, all answered correctly now (too early → schedule unchanged)
+// retry mistakes right away: exactly the 20 wrong questions; answering them so early barely moves S
 await ev(`document.getElementById('retry-wrong-btn').click()`); await sleep(300);
 assert.equal(await ev(`document.getElementById('total-questions').textContent`), '20');
 const retryQs = await ev(`state.questions.map(q => q.question)`);
@@ -78,34 +106,37 @@ assert.deepEqual([...retryQs].sort(), [...wrong1].sort());
 await runQuiz(true);
 assert.equal(await ev(`document.getElementById('retry-wrong-btn').classList.contains('hidden')`), true);
 p = await progress();
-assert.deepEqual(Object.values(p).filter(e => e.box === 0), fixed, 'early correct answers do not move the schedule');
+assert.ok(Object.values(p).filter(e => e.S < 1).every(e => e.S < 0.2), 'same-day correct answers barely grow S');
 
-// make one remembered question due, one stays wrong → next smart quiz must include them
-const [dueQ, wrongQ] = Object.keys(p);
-await ev(`(() => { const p = JSON.parse(localStorage.getItem('progress:javascript'));
-  p[${JSON.stringify(dueQ)}] = { box: 1, due: Date.now() - 1000 }; p[${JSON.stringify(wrongQ)}] = { box: 0, due: Date.now() };
+// a mistake from yesterday, a question at 90%, one strongly learned. With 120 unseen questions left,
+// FSRS says seeing new ones is worth most (unseen = 0% remembered), so the quiz is all new; the strong one never comes
+const [dueQ, wrongQ, strongQ] = Object.keys(p);
+await ev(`(() => { const p = JSON.parse(localStorage.getItem('progress:javascript')); const now = Date.now();
+  p[${JSON.stringify(dueQ)}] = { S: 1, D: 5, last: now - DAY, wrong: false };
+  p[${JSON.stringify(wrongQ)}] = { S: 0.04, D: 8, last: now - 26 * HOUR, wrong: true };
+  p[${JSON.stringify(strongQ)}] = { S: 30, D: 2, last: now - HOUR, wrong: false };
   localStorage.setItem('progress:javascript', JSON.stringify(p)); })()`);
 await ev(`document.getElementById('choose-subject-btn').click()`); await sleep(300);
 await ev(`showScreen('start')`);
 const hint1 = await ev(`document.getElementById('smart-hint').textContent`);
-assert.match(hint1, new RegExp(`^Выучено: 0 из ${unique} · ошибок: 1 · пора повторить: 1 · новых: ${unique - 40} · следующий повтор (\\d+ \\S+ в )?\\d\\d:\\d\\d$`));
+assert.match(hint1, new RegExp(`^Прогноз на экзамене \\d+ \\S+: ≈\\d+ из 100 · помните к нему: [1-9]\\d* из ${unique} · ошибок: 1 · новых: ${unique - 40}$`));
 await ev(`closeSubjectSheet && closeSubjectSheet()`).catch(() => {});
 await ev(`document.getElementById('start-btn').click()`); await sleep(300);
 const smartQs = await ev(`state.questions.map(questionKey)`);
 assert.equal(smartQs.length, 40);
 assert.equal(new Set(smartQs).size, 40, 'no duplicates in smart quiz');
-assert.ok(smartQs.includes(dueQ) && smartQs.includes(wrongQ), 'due + mistake included');
+assert.ok(!smartQs.includes(strongQ), 'strongly learned question skipped');
 const seen = new Set(Object.keys(p));
-assert.equal(smartQs.filter(q => seen.has(q)).length, 2, 'others are new');
+assert.equal(smartQs.filter(q => seen.has(q)).length, 0, 'all new while unseen questions remain');
 
-// «Не уверен» + correct answer = a guess: back to box 0 and re-asked in this attempt
+// «Не уверен» + correct answer = a guess: S back to 1 h, re-asked in this attempt, still scores
 const guessKey = await ev(`(() => { document.getElementById('unsure-btn').click();
   document.querySelector('#answers-container .answer-btn[data-correct="true"]').click();
   return questionKey(state.questions[state.currentIndex]); })()`);
-assert.equal((await progress())[guessKey].box, 0);
+const guessed = (await progress())[guessKey];
+assert.ok(guessed.wrong && guessed.S === 0.212, JSON.stringify(guessed));
 assert.equal(await ev(`state.questions.length`), 41);
 assert.equal(await ev(`state.questions[6].reask && questionKey(state.questions[6])`), guessKey);
-assert.equal(await ev(`state.questions[6].confidentError`), false);
 assert.equal(await ev(`document.getElementById('current-score').textContent`), '1', 'a guessed answer still scores');
 
 // «Сначала вспомнить»: options hidden until the button, setting remembered
@@ -116,13 +147,17 @@ await shot('recall-first', 390, 844);
 await ev(`document.getElementById('reveal-btn').click()`);
 assert.equal(await ev(`document.getElementById('answers-container').classList.contains('hidden')`), false);
 assert.equal(await ev(`document.getElementById('reveal-btn').classList.contains('hidden')`), true);
-// slow answer = unsure: back in ~3 h (next visit), box does not grow
-await ev(`state.wrongQuestions = []; recordAnswer(getSubjectQuestionsPool('javascript').find(q => questionKey(q) === ${JSON.stringify(dueQ)}), 'hard')`);
-const hardEntry = (await progress())[dueQ];
-assert.equal(hardEntry.box, 1);
-assert.ok(Math.abs(hardEntry.due - Date.now() - 180 * 60000) < 120000);
 assert.equal(await ev(`isSlowAnswer({ question: 'x'.repeat(100), answers: [{ text: 'y'.repeat(100) }] }, 60000)`), true);
 assert.equal(await ev(`isSlowAnswer({ question: 'x'.repeat(100), answers: [{ text: 'y'.repeat(100) }] }, 10000)`), false);
+
+// exam date from settings: stored per subject, an empty date means «not set»
+await ev(`(() => { const i = document.getElementById('exam-date'); i.value = ''; i.dispatchEvent(new Event('change')); })()`);
+assert.equal(await ev(`localStorage.getItem('examDate:javascript')`), '');
+assert.equal(await ev(`examTime('javascript')`), null);
+assert.match(await ev(`document.getElementById('smart-hint').textContent`), /^Прогноз через 3 дня \(дата экзамена не указана\)/);
+assert.equal(await ev(`examDateValue('tiad')`), '2026-12-23');
+assert.equal(await ev(`statsId(tiadQuestions[0])`), await ev(`statsId(tiadQuestions[0])`));
+assert.equal(await ev(`questionPrior('nope', tiadQuestions[0]).p`), 0.5);
 
 assert.deepEqual(errors, []);
 console.log('ALL OK', { hint0, hint1, retryText });

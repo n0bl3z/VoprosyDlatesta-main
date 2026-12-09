@@ -41,10 +41,12 @@ const subjects = {
   },
   javascript: {
     name: 'JavaScript',
+    examDate: '2026-12-18',
     questions: typeof javascriptQuestions !== 'undefined' ? javascriptQuestions : []
   },
   tiad: {
     name: 'Технологии интеллектуального анализа данных',
+    examDate: '2026-12-23',
     questions: typeof tiadQuestions !== 'undefined' ? tiadQuestions : []
   }
 };
@@ -104,23 +106,29 @@ function getSubjectQuestionsPool(subjectKey) {
 }
 
 // ============================================
-// Интервальное повторение
-// Сроки считаются по времени, а не по числу попыток: забывание зависит от времени,
-// поэтому схема одинаково работает и при 2–3 заходах в день, и при частых долгих.
-// Ошибка или верно, но «Не уверен» → повтор через 5 вопросов в этой же попытке;
-//   верно на повторе → через 1 ч (уверенная ошибка — через 30 мин);
-// верно, но долго думал → через 3 ч;
-// уверенно верно → 5 ч → 1 день → 2 дня → 4 дня.
-// Если вопрос попался раньше срока (добор попытки до 40 или «Повторить ошибки»),
-// верный ответ срок не двигает: свежая память ещё не значит, что запомнилось.
+// Модель памяти — FSRS-6 (алгоритм Anki, github.com/open-spaced-repetition/py-fsrs)
+// Шанс вспомнить через t дней: R = (1 + F·t/S)^(−w20), F подобран так, что R(S) = 90%.
+// S — стабильность в днях (через сколько дней R упадёт до 90%), D — сложность 1–10.
+// Формулы и 21 параметр — как в py-fsrs; параметры по умолчанию подобраны на огромной базе
+// повторений Anki. После экзамена их можно пересчитать по нашему журналу: tools/fit_fsrs.py.
+// Наши добавки для теста с 5 вариантами:
+//   — рост S после верного ответа умножаем на P(знал | ответил верно) = R / (R + (1 − R) · 0.2);
+//   — уверенная ошибка вдвое уменьшает S (такие ошибки чаще всплывают снова).
+// Попытку собираем из вопросов, повтор которых сильнее всего поднимет шанс ответить к экзамену.
 // ============================================
 
-const REVIEW_INTERVALS_MIN = [300, 1440, 2880, 5760];
-const HARD_INTERVAL_MIN = 180;
-const RELEARN_MIN = 60; // исправленная в попытке ошибка
-const RELEARN_CONFIDENT_MIN = 30; // уверенные ошибки чаще возвращаются спустя время — повторяем раньше
+const FSRS_PARAMS = [0.212, 1.2931, 2.3065, 8.2956, 6.4133, 0.8334, 3.0194, 0.001, 1.8722, 0.1666, 0.796,
+  1.4835, 0.0614, 0.2629, 1.6483, 0.6014, 1.8729, 0.5425, 0.0912, 0.0658, 0.1542];
+const FSRS_DECAY = -FSRS_PARAMS[20];
+const FSRS_FACTOR = Math.pow(0.9, 1 / FSRS_DECAY) - 1;
+const GRADE = { again: 1, hard: 2, good: 3 }; // оценки FSRS; «легко» у нас нет
+const DAY = 86400000;
+const HOUR = 3600000;
+const GUESS_P = 0.2; // угадать 1 из 5 вариантов
+const PLAN_HORIZON_H = 72; // если экзамен дальше 3 дней или не задан, планируем на 3 дня вперёд
+const REMEMBER_R = 0.8; // «помните к экзамену» — шанс вспомнить не ниже 80%
+const EXAM_HOUR = 9; // экзамен считаем в 9:00 выбранного дня
 const CONFIDENT_WRONG_PAUSE_MS = 4000;
-const LEARNED_BOX = 2; // выучен после 2 уверенных верных ответов подряд
 const REASK_GAP = 5; // ошибку переспрашиваем в этой же попытке через 5 вопросов
 const WRONG_PAUSE_MS = 2500; // после ошибки «Далее» включается не сразу — время прочитать верный ответ
 
@@ -140,55 +148,183 @@ function progressStorageKey(subjectKey) {
   return 'progress:' + subjectKey;
 }
 
-// { [ключ вопроса]: { box, due: timestamp } }, box 0 = последний ответ с ошибкой
+// Прежние форматы → FSRS: { box, due } (лесенка интервалов) и { s: часы, d } (первая модель)
+function memoryOf(entry) {
+  if (!entry || entry.S) return entry;
+  if (entry.s) return { S: entry.s / 24, D: entry.d, last: entry.last, wrong: entry.wrong };
+  const s = entry.box ? [5, 24, 48, 96][Math.min(entry.box, 4) - 1] : 1;
+  return { S: s / 24, D: 5, last: entry.box ? entry.due - s * HOUR : entry.due, wrong: !entry.box };
+}
+
+// { [ключ вопроса]: { S: дни, D: 1–10, last: timestamp, wrong: последний ответ был ошибкой } }
 function loadProgress(subjectKey) {
   try {
-    return JSON.parse(storageGet(progressStorageKey(subjectKey))) || {};
+    const raw = JSON.parse(storageGet(progressStorageKey(subjectKey))) || {};
+    for (const k in raw) raw[k] = memoryOf(raw[k]);
+    return raw;
   } catch (e) {
     return {};
   }
 }
 
+const clampD = d => Math.min(10, Math.max(1, d));
+const initD = g => FSRS_PARAMS[4] - Math.exp(FSRS_PARAMS[5] * (g - 1)) + 1;
+
+// Шанс вспомнить ответ в момент at (без угадывания); вопрос без истории — 0
+function recallProb(mem, at) {
+  return mem ? Math.pow(1 + FSRS_FACTOR * Math.max(0, at - mem.last) / DAY / mem.S, FSRS_DECAY) : 0;
+}
+
+// Состояние памяти после ответа. grade: 'good' | 'hard' | 'again';
+// prior — оценки по ответам всех (questionPrior): сдвигает стартовую сложность нового вопроса
+function nextMemory(mem, grade, now, prior, confidentError = false) {
+  const w = FSRS_PARAMS, g = GRADE[grade];
+  let S, D;
+  if (!mem) {
+    S = w[g - 1];
+    D = clampD(initD(g) + (prior.d - 5.5));
+  } else {
+    const days = Math.max(0, now - mem.last) / DAY;
+    const r = recallProb(mem, now);
+    if (days < 1) { // повтор в тот же день
+      const k = Math.exp(w[17] * (g - 3 + w[18])) * Math.pow(mem.S, -w[19]);
+      S = mem.S * (g >= 2 ? Math.max(1, k) : k);
+    } else if (g === 1) {
+      S = Math.min(w[11] * Math.pow(mem.D, -w[12]) * (Math.pow(mem.S + 1, w[13]) - 1) * Math.exp((1 - r) * w[14]),
+        mem.S / Math.exp(w[17] * w[18]));
+    } else {
+      const knew = r / (r + (1 - r) * GUESS_P);
+      S = mem.S * (1 + Math.exp(w[8]) * (11 - mem.D) * Math.pow(mem.S, -w[9]) * (Math.exp((1 - r) * w[10]) - 1)
+        * (g === 2 ? w[15] : 1) * knew);
+    }
+    D = clampD(w[7] * initD(4) + (1 - w[7]) * (mem.D + (10 - mem.D) * (-w[6] * (g - 3)) / 9));
+  }
+  if (confidentError) S /= 2;
+  return { S: Math.max(0.001, S), D, last: now, wrong: g === 1 };
+}
+
+// Насколько вырастет шанс вспомнить к моменту target, если спросить вопрос сейчас
+function reviewGain(mem, now, target, prior) {
+  const pNow = mem ? recallProb(mem, now) : prior.p;
+  return pNow * recallProb(nextMemory(mem, 'good', now, prior), target)
+    + (1 - pNow) * recallProb(nextMemory(mem, 'again', now, prior), target)
+    - recallProb(mem, target);
+}
+
+// ============================================
+// Дата экзамена: из настроек (localStorage) или по умолчанию из subjects
+// ============================================
+
+function examDateValue(subjectKey) {
+  return storageGet('examDate:' + subjectKey) ?? subjects[subjectKey]?.examDate ?? '';
+}
+
+// Время экзамена, если он ещё впереди, иначе null
+function examTime(subjectKey, now = Date.now()) {
+  const value = examDateValue(subjectKey);
+  const t = value ? new Date(`${value}T${String(EXAM_HOUR).padStart(2, '0')}:00`).getTime() : NaN;
+  return t > now ? t : null;
+}
+
+// ============================================
+// Общая сложность вопросов: анонимные счётчики первых ответов всех пользователей
+// questionStats/<предмет>/<хеш вопроса> = { n: ответили впервые, wrong: из них ошиблись или не были уверены }
+// ============================================
+
+const questionStats = {};
+
+function firebaseDb() {
+  try { return typeof database !== 'undefined' ? database : null; } catch (e) { return null; } // Firebase мог не загрузиться
+}
+
+// Короткий стабильный ключ вопроса для Firebase (cyrb53)
+function statsId(q) {
+  const str = questionKey(q);
+  let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+  for (let i = 0; i < str.length; i++) {
+    const ch = str.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
+}
+
+function loadQuestionStats(subjectKey) {
+  const db = firebaseDb();
+  if (!db || questionStats[subjectKey]) return;
+  questionStats[subjectKey] = {};
+  db.ref('questionStats/' + subjectKey).once('value')
+    .then(snap => { questionStats[subjectKey] = snap.val() || {}; updateStartInfo(); })
+    .catch(() => {});
+}
+
+function sendQuestionStat(subjectKey, q, wrong) {
+  const db = firebaseDb();
+  if (!db || storageGet('noStats') === '1') return;
+  const inc = firebase.database.ServerValue.increment;
+  db.ref(`questionStats/${subjectKey}/${statsId(q)}`).update({ n: inc(1), wrong: inc(wrong ? 1 : 0) }).catch(() => {});
+}
+
+// Анонимный журнал ответов для подбора параметров FSRS (tools/fit_fsrs.py):
+// reviewLog/<предмет>/<push-id> = { a: случайный id браузера (не связан с именем), q: хеш вопроса, t: время, g: 1–3 }
+function anonId() {
+  let id = storageGet('anonId');
+  if (!id) {
+    id = Math.random().toString(36).slice(2, 12);
+    storageSet('anonId', id);
+  }
+  return id;
+}
+
+function sendReviewLog(subjectKey, q, grade, time) {
+  const db = firebaseDb();
+  if (!db || storageGet('noStats') === '1') return;
+  db.ref('reviewLog/' + subjectKey).push({ a: anonId(), q: statsId(q), t: time, g: GRADE[grade] }).catch(() => {});
+}
+
+// Стартовые оценки для вопроса без своей истории: шанс ответить верно и сложность (сглаживание Лапласа)
+function questionPrior(subjectKey, q) {
+  const st = questionStats[subjectKey]?.[statsId(q)];
+  const wrongRate = ((st?.wrong || 0) + 1) / ((st?.n || 0) + 2);
+  return { p: 1 - wrongRate, d: 1 + 9 * wrongRate };
+}
+
+// ============================================
+// Ответы и сбор попытки
+// ============================================
+
 // grade: 'good' — уверенно верно, 'hard' — верно, но долго, 'again' — ошибка или верно наугад («Не уверен»)
-function recordAnswer(question, grade) {
+function recordAnswer(question, grade, confidentError = false) {
   const original = question.original || question;
   if (grade === 'again' && !state.wrongQuestions.includes(original)) state.wrongQuestions.push(original);
-  const progress = loadProgress(state.selectedSubject);
+  const subjectKey = state.selectedSubject;
+  const progress = loadProgress(subjectKey);
   const key = questionKey(question);
-  const entry = progress[key] || { box: 0, due: 0 };
-  if (grade === 'again') {
-    entry.box = 0;
-    entry.due = Date.now();
-  } else if (question.reask) {
-    entry.due = Date.now() + (question.confidentError ? RELEARN_CONFIDENT_MIN : RELEARN_MIN) * 60000;
-  } else if (entry.due > Date.now()) {
-    return; // раньше срока — расписание не трогаем
-  } else if (grade === 'hard') {
-    entry.box = Math.max(entry.box, 1);
-    entry.due = Date.now() + HARD_INTERVAL_MIN * 60000;
-  } else {
-    entry.box = Math.min(entry.box + 1, REVIEW_INTERVALS_MIN.length);
-    entry.due = Date.now() + REVIEW_INTERVALS_MIN[entry.box - 1] * 60000;
-  }
-  progress[key] = entry;
-  storageSet(progressStorageKey(state.selectedSubject), JSON.stringify(progress));
+  const now = Date.now();
+  if (!progress[key] && !question.reask) sendQuestionStat(subjectKey, question, grade === 'again');
+  sendReviewLog(subjectKey, question, grade, now);
+  progress[key] = nextMemory(progress[key], grade, now, questionPrior(subjectKey, question), confidentError);
+  storageSet(progressStorageKey(subjectKey), JSON.stringify(progress));
 }
 
 // Вставить копию вопроса через REASK_GAP вопросов, чтобы ответить верно ещё в этой попытке
-function scheduleReask(question, confidentError) {
-  const copy = { ...question, reask: true, original: question.original || question, confidentError };
+function scheduleReask(question) {
+  const copy = { ...question, reask: true, original: question.original || question };
   state.questions.splice(Math.min(state.currentIndex + 1 + REASK_GAP, state.questions.length), 0, copy);
   elements.totalQuestions.textContent = state.questions.length;
   elements.nextBtn.textContent = 'Следующий вопрос';
 }
 
-// Итог ответа: расписание, повтор в попытке, счёт и пояснение
+// Итог ответа: память, повтор в попытке, счёт и пояснение
 // «Не уверен» отмечают до ответа; без отметки неуверенность угадываем по времени ответа
 function finishAnswer(question, isCorrect, message) {
   const unsure = state.unsure;
   elements.unsureBtn.disabled = true;
   const slow = isCorrect && !unsure && isSlowAnswer(question, Date.now() - state.questionShownAt);
-  recordAnswer(question, !isCorrect || unsure ? 'again' : slow ? 'hard' : 'good');
+  const confidentError = !isCorrect && !unsure;
+  recordAnswer(question, !isCorrect || unsure ? 'again' : slow ? 'hard' : 'good', confidentError);
   if (isCorrect && !question.reask) {
     state.score++;
     elements.currentScore.textContent = state.score;
@@ -199,37 +335,45 @@ function finishAnswer(question, isCorrect, message) {
     return;
   }
   // ошибка или угаданный ответ: переспросим в этой попытке и дадим время прочитать верный ответ
-  const confidentError = !isCorrect && !unsure;
-  scheduleReask(question, confidentError);
+  scheduleReask(question);
   showFeedback(isCorrect, message + (isCorrect ? ' Вы не были уверены' : confidentError ? ' Уверенная ошибка — запомните верный ответ.' : '') +
     (isCorrect ? ' — вопрос вернётся через несколько вопросов.' : ' Вопрос вернётся через несколько вопросов.'));
   setTimeout(() => { if (state.questions[state.currentIndex] === question) elements.nextBtn.disabled = false; },
     confidentError ? CONFIDENT_WRONG_PAUSE_MS : WRONG_PAUSE_MS);
 }
 
-// Раскладка пула без дублей: ошибки, пора повторить (срок вышел), новые, отложенные (срок не вышел)
-function classifyPool(pool, progress, now = Date.now()) {
-  const groups = { mistakes: [], due: [], fresh: [], later: [], learned: 0 };
+function uniqueQuestions(pool) {
   const seen = new Set();
-  pool.forEach(q => {
-    const key = questionKey(q);
-    if (seen.has(key)) return;
-    seen.add(key);
-    const entry = progress[key];
-    if (entry?.box >= LEARNED_BOX) groups.learned++;
-    if (!entry) groups.fresh.push(q);
-    else if (entry.due <= now) (entry.box === 0 ? groups.mistakes : groups.due).push(q);
-    else groups.later.push(q);
-  });
-  groups.later.sort((a, b) => progress[questionKey(a)].due - progress[questionKey(b)].due);
-  return groups;
+  return pool.filter(q => { const k = questionKey(q); return !seen.has(k) && seen.add(k); });
 }
 
-// Сначала ошибки и вопросы, которым пора на повтор, затем новые, затем ближайшие по сроку
-function buildSmartQuiz(pool, progress, n) {
-  const g = classifyPool(pool, progress);
-  const picked = [...shuffleArray(g.mistakes), ...shuffleArray(g.due), ...shuffleArray(g.fresh), ...g.later];
-  return shuffleArray(picked.slice(0, n));
+// Сводка для стартового экрана: прогноз балла к экзамену (или через 3 дня), сколько помните к нему, ошибки, новые
+function memorySummary(subjectKey, now = Date.now()) {
+  const progress = loadProgress(subjectKey);
+  const exam = examTime(subjectKey, now);
+  const target = exam || now + PLAN_HORIZON_H * HOUR;
+  const s = { exam, total: 0, remembered: 0, mistakes: 0, fresh: 0, score: 0 };
+  uniqueQuestions(getSubjectQuestionsPool(subjectKey)).forEach(q => {
+    const mem = progress[questionKey(q)];
+    const r = recallProb(mem, target);
+    s.total++;
+    s.score += r + (1 - r) * GUESS_P; // на экзамене забытое можно угадать
+    if (r >= REMEMBER_R) s.remembered++;
+    if (!mem) s.fresh++;
+    else if (mem.wrong) s.mistakes++;
+  });
+  s.score = s.total ? Math.round(100 * s.score / s.total) : 0;
+  return s;
+}
+
+// 40 вопросов с наибольшим приростом шанса вспомнить к экзамену (но не дальше 3 дней вперёд)
+function buildSmartQuiz(pool, subjectKey, n, now = Date.now()) {
+  const progress = loadProgress(subjectKey);
+  const target = Math.min(examTime(subjectKey, now) || Infinity, now + PLAN_HORIZON_H * HOUR);
+  const scored = shuffleArray(uniqueQuestions(pool)) // при равном приросте — случайный порядок
+    .map(q => ({ q, gain: reviewGain(progress[questionKey(q)], now, target, questionPrior(subjectKey, q)) }))
+    .sort((a, b) => b.gain - a.gain);
+  return shuffleArray(scored.slice(0, n).map(x => x.q));
 }
 
 // Генерация уникального ID пользователя
@@ -260,6 +404,7 @@ const elements = {
   unsureBtn: document.getElementById('unsure-btn'),
   revealBtn: document.getElementById('reveal-btn'),
   recallFirst: document.getElementById('recall-first'),
+  examDate: document.getElementById('exam-date'),
   answersContainer: document.getElementById('answers-container'),
   multiHint: document.getElementById('multi-hint'),
   confirmBtn: document.getElementById('confirm-btn'),
@@ -675,7 +820,7 @@ function initQuiz(presetQuestions) {
   } else if (state.quizMode === 'all') {
     state.questions = shuffleArray([...questionsPool]); // Все вопросы в случайном порядке
   } else {
-    state.questions = buildSmartQuiz(questionsPool, loadProgress(state.selectedSubject), QUESTIONS_PER_TEST);
+    state.questions = buildSmartQuiz(questionsPool, state.selectedSubject, QUESTIONS_PER_TEST);
   }
 
   state.isRetry = isRetry;
@@ -1015,6 +1160,11 @@ elements.revealBtn.addEventListener('click', () => {
   elements.answersContainer.querySelector('.answer-btn')?.focus();
 });
 
+elements.examDate.addEventListener('change', () => {
+  storageSet('examDate:' + state.selectedSubject, elements.examDate.value);
+  updateStartInfo();
+});
+
 elements.recallFirst.checked = storageGet('recallFirst') === '1';
 elements.recallFirst.addEventListener('change', () => storageSet('recallFirst', elements.recallFirst.checked ? '1' : '0'));
 elements.restartBtn.addEventListener('click', initQuiz);
@@ -1084,6 +1234,8 @@ function loadSelectedSubject() {
 }
 
 function updateStartInfo() {
+  loadQuestionStats(state.selectedSubject);
+  if (elements.examDate) elements.examDate.value = examDateValue(state.selectedSubject);
   const poolLength = getSubjectQuestionsPool(state.selectedSubject).length;
   const countText = `${poolLength} ${pluralizeRu(poolLength, 'вопрос', 'вопроса', 'вопросов')}`;
 
@@ -1102,14 +1254,13 @@ function updateStartInfo() {
     const isSmart = state.quizMode === 'smart';
     elements.smartHint.classList.toggle('hidden', !isSmart);
     if (isSmart) {
-      const g = classifyPool(getSubjectQuestionsPool(state.selectedSubject), loadProgress(state.selectedSubject));
-      const next = g.later[0] && loadProgress(state.selectedSubject)[questionKey(g.later[0])].due;
-      const sameDay = next && new Date(next).toDateString() === new Date().toDateString();
-      const nextText = next ? ` · следующий повтор ${new Date(next).toLocaleString('ru-RU',
-        sameDay ? { hour: '2-digit', minute: '2-digit' } : { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}` : '';
+      const m = memorySummary(state.selectedSubject);
+      const when = m.exam
+        ? `на экзамене ${new Date(m.exam).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })}`
+        : 'через 3 дня (дата экзамена не указана)';
       elements.smartHint.textContent =
-        `Выучено: ${g.learned} из ${g.mistakes.length + g.due.length + g.fresh.length + g.later.length} · ` +
-        `ошибок: ${g.mistakes.length} · пора повторить: ${g.due.length} · новых: ${g.fresh.length}${nextText}`;
+        `Прогноз ${when}: ≈${m.score} из 100 · помните к нему: ${m.remembered} из ${m.total} · ` +
+        `ошибок: ${m.mistakes} · новых: ${m.fresh}`;
     }
   }
 

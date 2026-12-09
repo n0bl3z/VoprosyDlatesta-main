@@ -1160,6 +1160,29 @@ body {
   margin-top: var(--space-3);
 }
 
+.exam-date-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.exam-date-field input {
+  min-height: 40px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--color-control-border);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  font-weight: 400;
+  color-scheme: light dark;
+}
+
 .recall-option {
   display: flex;
   align-items: center;
