@@ -103,9 +103,11 @@ function getSubjectQuestionsPool(subjectKey) {
   const subject = subjects[subjectKey];
   if (!subject) return [];
   if (state.isSecretMode && subjectKey === 'innovation' && subject.questionsV2?.length > 0) {
-    return subject.questionsV2;
+    return uniqueQuestions(shuffleArray(subject.questionsV2));
   }
-  return Array.isArray(subject.questions) ? subject.questions : [];
+  // В банках есть копии одного вопроса (в JavaScript 420 записей, уникальных 160), иногда с другими
+  // неверными вариантами: берём одну случайную копию, чтобы вопрос не повторялся, а варианты менялись
+  return Array.isArray(subject.questions) ? uniqueQuestions(shuffleArray(subject.questions)) : [];
 }
 
 // ============================================
