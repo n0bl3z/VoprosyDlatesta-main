@@ -1034,12 +1034,23 @@ function renderQuestion() {
 
     const letter = String.fromCharCode(65 + index);
 
-    btn.innerHTML = `
-      <span class="answer-letter" aria-hidden="true">${letter}</span>
-      <span class="answer-text">${answer.text}</span>
-      <span class="answer-sr-status visually-hidden"></span>
-      <span class="answer-indicator" aria-hidden="true"></span>
-    `;
+    const letterEl = document.createElement('span');
+    letterEl.className = 'answer-letter';
+    letterEl.setAttribute('aria-hidden', 'true');
+    letterEl.textContent = letter;
+
+    const textEl = document.createElement('span');
+    textEl.className = 'answer-text';
+    textEl.textContent = answer.text;
+
+    const srStatusEl = document.createElement('span');
+    srStatusEl.className = 'answer-sr-status visually-hidden';
+
+    const indicatorEl = document.createElement('span');
+    indicatorEl.className = 'answer-indicator';
+    indicatorEl.setAttribute('aria-hidden', 'true');
+
+    btn.append(letterEl, textEl, srStatusEl, indicatorEl);
 
     btn.addEventListener('click', () => handleAnswerClick(btn, answer, index));
     elements.answersContainer.appendChild(btn);
@@ -1160,7 +1171,8 @@ function showFeedback(isCorrect, message) {
          <path d="M15 9l-6 6M9 9l6 6"/>
        </svg>`;
 
-  elements.feedback.innerHTML = icon + message;
+  elements.feedback.innerHTML = icon;
+  elements.feedback.append(document.createTextNode(message));
 }
 
 function goToNext() {

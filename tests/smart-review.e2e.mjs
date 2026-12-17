@@ -166,6 +166,68 @@ assert.equal(await ev(`examDateValue('tiad')`), '2026-12-23');
 assert.equal(await ev(`statsId(tiadQuestions[0])`), await ev(`statsId(tiadQuestions[0])`));
 assert.equal(await ev(`questionPrior('nope', tiadQuestions[0]).p`), 0.5);
 
+// HTML tags and angle brackets in answers/feedback must render literally as text (no HTML parsing / XSS)
+const htmlRender = await ev(`(() => {
+  const q182 = javascriptQuestions.find(q => q.id === 182);
+  const q175 = javascriptQuestions.find(q => q.id === 175);
+  const qCpp = cppQuestions.find(q => q.id === 31);
+  const qXss = { id: 9999, question: 'XSS <b>test</b>', answers: [
+    { text: '<img src=x onerror="window.__xss=1">', isCorrect: true },
+    { text: '<a><b> &amp; <!--', isCorrect: false }
+  ] };
+  const check = q => {
+    initQuiz([q]);
+    const btns = [...document.querySelectorAll('#answers-container .answer-btn')];
+    return {
+      question: document.getElementById('question-text').textContent,
+      rendered: btns.map(b => b.querySelector('.answer-text')?.textContent ?? null).sort(),
+      expected: q.answers.map(a => a.text).sort(),
+      childEls: btns.map(b => b.querySelector('.answer-text')?.children.length ?? -1),
+      indicators: btns.map(b => Boolean(b.querySelector('.answer-indicator'))),
+    };
+  };
+  const results = { q182: check(q182), q175: check(q175), qCpp: check(qCpp), qXss: check(qXss) };
+  showFeedback(false, 'Текст <script>window.__xss=2</script> & <b>tag</b>');
+  results.feedbackText = document.getElementById('feedback').textContent.trim();
+  results.feedbackScripts = document.getElementById('feedback').querySelectorAll('script, b').length;
+  results.xss = Boolean(window.__xss);
+  return results;
+})()`);
+for (const [label, r] of Object.entries({ q182: htmlRender.q182, q175: htmlRender.q175, qCpp: htmlRender.qCpp, qXss: htmlRender.qXss })) {
+  assert.deepEqual(r.rendered, r.expected, `${label}: answer text must match literally`);
+  assert.ok(r.childEls.every(n => n === 0), `${label}: answer-text must contain no parsed HTML child elements`);
+  assert.ok(r.indicators.every(Boolean), `${label}: every answer button must keep its .answer-indicator`);
+}
+assert.equal(htmlRender.qXss.question, 'XSS <b>test</b>');
+assert.equal(htmlRender.feedbackText, 'Текст <script>window.__xss=2</script> & <b>tag</b>');
+assert.equal(htmlRender.feedbackScripts, 0);
+assert.equal(htmlRender.xss, false);
+
+// Every question across all banks with < or > renders verbatim in both question text/code and answers
+const allBanksCheck = await ev(`(() => {
+  let checked = 0;
+  for (const [subj, data] of Object.entries(subjects)) {
+    const pool = [...(data.questions || []), ...(data.questionsV2 || [])];
+    for (const q of pool) {
+      if (!q.question.includes('<') && !q.question.includes('>') && !q.answers.some(a => a.text.includes('<') || a.text.includes('>'))) continue;
+      initQuiz([q]);
+      const btns = [...document.querySelectorAll('#answers-container .answer-btn')];
+      const rendered = btns.map(b => b.querySelector('.answer-text')?.textContent ?? null).sort();
+      const expected = q.answers.map(a => a.text).sort();
+      const noChildTags = btns.every(b => b.querySelector('.answer-text')?.children.length === 0);
+      const hasIndicators = btns.every(b => Boolean(b.querySelector('.answer-indicator')));
+      const qRendered = [document.getElementById('question-text').textContent, ...[...document.querySelectorAll('#question-code code span')].map(s => s.textContent)].join('\\n');
+      if (JSON.stringify(rendered) !== JSON.stringify(expected) || !noChildTags || !hasIndicators || qRendered !== q.question) {
+        return { failed: { subj, id: q.id, rendered, expected, noChildTags, hasIndicators } };
+      }
+      checked++;
+    }
+  }
+  return { checked };
+})()`);
+assert.equal(allBanksCheck.failed, undefined, JSON.stringify(allBanksCheck.failed));
+assert.ok(allBanksCheck.checked > 50, `expected >50 questions with angle brackets checked, got ${allBanksCheck.checked}`);
+
 assert.deepEqual(errors, []);
 console.log('ALL OK', { hint0, hint1, retryText });
 ws.close(); chrome.kill();
