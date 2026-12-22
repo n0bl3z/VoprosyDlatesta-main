@@ -1,26 +1,8 @@
 // node tests/smart-review.e2e.mjs "$PWD/index.html" <tmp-dir> — headless Chromium check of smart mode + retry mistakes
-import { spawn } from 'node:child_process';
-import { writeFileSync, rmSync } from 'node:fs';
 import assert from 'node:assert/strict';
+import { launch, sleep } from './isolated-chromium.mjs';
 const [, , page, out] = process.argv;
-rmSync(out + '/profile2', { recursive: true, force: true });
-const chrome = spawn('chromium', ['--headless', '--no-sandbox', '--disable-gpu', '--remote-debugging-port=9334',
-  '--user-data-dir=' + out + '/profile2', 'about:blank'], { stdio: 'ignore' });
-process.on('exit', () => chrome.kill());
-const sleep = ms => new Promise(r => setTimeout(r, ms));
-let targets;
-for (let i = 0; i < 50 && !targets; i++) { await sleep(200); try { targets = await (await fetch('http://127.0.0.1:9334/json')).json(); } catch {} }
-const ws = new WebSocket(targets.find(t => t.type === 'page').webSocketDebuggerUrl);
-await new Promise(r => ws.onopen = r);
-let id = 0; const pending = {}; const errors = [];
-ws.onmessage = e => { const m = JSON.parse(e.data);
-  if (m.id && pending[m.id]) { pending[m.id](m); delete pending[m.id]; }
-  if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text); };
-const cdp = (method, params = {}) => new Promise(r => { pending[++id] = r; ws.send(JSON.stringify({ id, method, params })); });
-const ev = async expr => { const r = await cdp('Runtime.evaluate', { expression: expr, returnByValue: true });
-  if (r.result?.exceptionDetails) throw new Error(expr + ' -> ' + r.result.exceptionDetails.exception?.description); return r.result?.result?.value; };
-const shot = async (name, w, h) => { await cdp('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: w < 600 });
-  await sleep(400); const r = await cdp('Page.captureScreenshot'); writeFileSync(`${out}/${name}.png`, Buffer.from(r.result.data, 'base64')); };
+const { cdp, ev, shot, errors, close } = await launch(out, 'profile-smart');
 // answers the current quiz: correct on even question index, wrong on odd, in-attempt re-asks always correct;
 // returns texts answered wrong
 const runQuiz = async (allCorrect = false) => ev(`(() => {
@@ -32,13 +14,13 @@ const runQuiz = async (allCorrect = false) => ev(`(() => {
     state.questionShownAt = Date.now() - (2000 + questionChars(state.questions[state.currentIndex]) * 40); // обычный темп
     const btn = [...document.querySelectorAll('#answers-container .answer-btn')].find(b => b.dataset.correct === (ok ? 'true' : 'false'));
     btn.click(); if (!ok) wrong.push(q);
-    const next = document.getElementById('next-btn'); next.disabled = false; // skip the pause after a mistake
+    const next = document.getElementById('next-btn');
+    if (next.disabled) throw new Error('next button must be enabled right after an answer');
     next.click(); if (!reask) i++;
   }
   return wrong; })()`);
 const progress = () => ev(`JSON.parse(localStorage.getItem('progress:javascript') || '{}')`);
 
-await cdp('Runtime.enable'); await cdp('Page.enable');
 await cdp('Page.navigate', { url: 'file://' + page }); await sleep(1500);
 const examDay = new Date(Date.now() + 2 * 86400000).toLocaleDateString('sv'); // YYYY-MM-DD через 2 дня
 await ev(`localStorage.setItem('userName','Тест'); localStorage.setItem('userId','user_test'); localStorage.setItem('selectedSubject','javascript');
@@ -230,4 +212,4 @@ assert.ok(allBanksCheck.checked > 50, `expected >50 questions with angle bracket
 
 assert.deepEqual(errors, []);
 console.log('ALL OK', { hint0, hint1, retryText });
-ws.close(); chrome.kill();
+close();

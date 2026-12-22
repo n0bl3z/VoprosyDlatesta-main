@@ -11,8 +11,13 @@ const firebaseConfig = {
 };
 
 // Initialize Firebase
-firebase.initializeApp(firebaseConfig);
-const database = firebase.database();
+let database = null; // SDK может не загрузиться (офлайн, блокировщик) — тренажёр работает и без него
+try {
+    firebase.initializeApp(firebaseConfig);
+    database = firebase.database();
+} catch (e) {
+    console.warn('Firebase недоступен', e);
+}
 
 // ============================================
 // Presence Tracking — отслеживание пользователей
@@ -23,6 +28,7 @@ const FirebasePresence = {
 
     // Регистрация пользователя онлайн
     goOnline(userId, userName, screen = 'start') {
+        if (!database) return;
         this.userRef = database.ref('presence/' + userId);
 
         this.userRef.set({
@@ -61,6 +67,7 @@ const FirebasePresence = {
 
     // Слушать входящие команды от админа
     listenForCommands(userId, callback) {
+        if (!database) return;
         const commandRef = database.ref('commands/' + userId);
         commandRef.on('value', (snapshot) => {
             const command = snapshot.val();

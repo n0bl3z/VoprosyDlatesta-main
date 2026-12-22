@@ -119,7 +119,8 @@ function getSubjectQuestionsPool(subjectKey) {
 // Наши добавки для теста с 5 вариантами:
 //   — рост S после верного ответа умножаем на P(знал | ответил верно) = R / (R + (1 − R) · 0.2);
 //   — уверенная ошибка вдвое уменьшает S (такие ошибки чаще всплывают снова).
-// Попытку собираем из вопросов, повтор которых сильнее всего поднимет шанс ответить к экзамену.
+// Умное повторение собирает попытку из вопросов, повтор которых сильнее всего поднимет шанс ответить к экзамену,
+// «40 вопросов» — по паузам (buildNormalQuiz). История ответов у них общая.
 // ============================================
 
 const FSRS_PARAMS = [0.212, 1.2931, 2.3065, 8.2956, 6.4133, 0.8334, 3.0194, 0.001, 1.8722, 0.1666, 0.796,
@@ -133,9 +134,16 @@ const GUESS_P = 0.2; // угадать 1 из 5 вариантов
 const PLAN_HORIZON_H = 72; // если экзамен дальше 3 дней или не задан, планируем на 3 дня вперёд
 const REMEMBER_R = 0.8; // «помните к экзамену» — шанс вспомнить не ниже 80%
 const EXAM_HOUR = 9; // экзамен считаем в 9:00 выбранного дня
-const CONFIDENT_WRONG_PAUSE_MS = 4000;
 const REASK_GAP = 5; // ошибку переспрашиваем в этой же попытке через 5 вопросов
-const WRONG_PAUSE_MS = 2500; // после ошибки «Далее» включается не сразу — время прочитать верный ответ
+
+// «40 вопросов»: вопрос — один раз за попытку, снова — после паузы. Правила под подготовку за день-два, не доказанный оптимум
+const ERROR_PAUSE_MIN = 5; // после ошибки
+const SUCCESS_PAUSE_MIN = 150; // экзамен сегодня или завтра: первый верный ответ проверяем через 2–3 часа…
+const MORNING_H = 6; // …а после второго подряд — не раньше этого часа утра
+const NIGHT_H = 8; // экзамен не скоро: пауза после верного ответа; ответ спустя столько часов исправляет ошибку сразу, раньше — нужны два подряд
+const ERROR_SHARE_MIN = 0.1, ERROR_SHARE_MAX = 0.3; // доля ошибок в попытке: чем хуже держатся исправления, тем больше
+const RECHECKS = 20; // по скольким последним проверкам ошибок после паузы об этом судим
+const DUE_R = 0.9; // пора повторить: шанс вспомнить ниже 90% сейчас или на экзамене, если он сегодня или завтра
 
 // Уверенность по времени ответа — вместо кнопки «Не уверен», которую забывают нажимать.
 // Время мерим не в секундах, а в долях «нормы» для этого вопроса: 3 с + чтение текста со скоростью ~17 знаков/с
@@ -194,6 +202,7 @@ function memoryOf(entry) {
 }
 
 // { [ключ вопроса]: { S: дни, D: 1–10, last: timestamp, wrong: последний ответ был ошибкой } }
+// и поля «40 вопросов» (withPause): err — время неисправленной ошибки или 0, ok — верных подряд, next — раньше не спрашиваем
 function loadProgress(subjectKey) {
   try {
     const raw = JSON.parse(storageGet(progressStorageKey(subjectKey))) || {};
@@ -321,7 +330,7 @@ function sendReviewLog(subjectKey, q, grade, time, ms) {
   if (!db || storageGet('noStats') === '1') return;
   // ms и c (длина текста) — чтобы потом проверить по данным, насколько время ответа предсказывает память
   const entry = { a: anonId(), q: statsId(q), t: time, g: GRADE[grade], c: questionChars(q) };
-  if (ms) entry.ms = ms;
+  if (ms > 0) entry.ms = ms; // часы могли перевести назад
   db.ref('reviewLog/' + subjectKey).push(entry).catch(() => {});
 }
 
@@ -337,7 +346,7 @@ function questionPrior(subjectKey, q) {
 // ============================================
 
 // grade: 'good' — уверенно верно, 'hard' — верно, но слишком быстро или долго, 'again' — ошибка или верно наугад
-function recordAnswer(question, grade, confidentError = false, ms = 0) {
+function recordAnswer(question, grade, isCorrect, confidentError, ms) {
   const original = question.original || question;
   if (grade === 'again' && !state.wrongQuestions.includes(original)) state.wrongQuestions.push(original);
   const subjectKey = state.selectedSubject;
@@ -346,8 +355,112 @@ function recordAnswer(question, grade, confidentError = false, ms = 0) {
   const now = Date.now();
   if (!progress[key] && !question.reask) sendQuestionStat(subjectKey, question, grade === 'again');
   sendReviewLog(subjectKey, question, grade, now, ms);
-  progress[key] = nextMemory(progress[key], grade, now, questionPrior(subjectKey, question), confidentError);
+  const memory = nextMemory(progress[key], grade, now, questionPrior(subjectKey, question), confidentError);
+  progress[key] = withPause(progress[key], memory, isCorrect, now, subjectKey);
   storageSet(progressStorageKey(subjectKey), JSON.stringify(progress));
+}
+
+// ---------- «40 вопросов»: паузы и состав попытки ----------
+
+// Конец дня экзамена (в отличие от examTime, весь этот день экзамен ещё впереди), иначе null
+function examDayEnd(subjectKey, now) {
+  const t = new Date(`${examDateValue(subjectKey)}T23:59:59`).getTime();
+  return t > now ? t : null;
+}
+
+// Конец дня экзамена, если он сегодня или завтра, иначе 0
+function soonExam(subjectKey, now) {
+  const exam = examDayEnd(subjectKey, now);
+  return exam && exam - now < 2 * DAY ? exam : 0;
+}
+
+// Неисправленная ошибка. В записях без err её выдаёт S < 1: такой S бывает только после ошибок
+const openError = mem => mem ? mem.err ?? (mem.wrong || mem.S < 1 ? mem.last : 0) : 0;
+
+// Конец паузы после последнего ответа
+function pauseEnd(mem, soon) {
+  const { last, ok } = mem;
+  if (ok === undefined ? openError(mem) : ok === 0) return last + ERROR_PAUSE_MIN * 60000;
+  if (!soon) return last + NIGHT_H * HOUR;
+  const check = last + SUCCESS_PAUSE_MIN * 60000;
+  if (!(ok > 1)) return check;
+  const morning = new Date(last); // ответ до MORNING_H — ещё прошлая ночь, её утро сегодня
+  if (morning.getHours() >= MORNING_H) morning.setDate(morning.getDate() + 1);
+  morning.setHours(MORNING_H, 0, 0, 0);
+  return morning > soon ? check : Math.max(check, +morning); // в день экзамена следующего утра уже нет
+}
+
+// С какого времени вопрос пора спросить; приближение экзамена назначенный срок только сокращает
+const availableAt = (mem, soon) => mem ? Math.min(mem.next ?? Infinity, pauseEnd(mem, soon)) : 0;
+
+// Дописывает к памяти поля паузы. Верный ответ раньше срока (повтор внутри умной попытки, добор) — свежий след:
+// ошибку не исправляет и срок не сдвигает
+function withPause(before, memory, isCorrect, now, subjectKey) {
+  const soon = soonExam(subjectKey, now), open = availableAt(before, soon), error = openError(before);
+  if (isCorrect && now < open) return { ...memory, err: error, ok: before.ok, next: open };
+  if (error && now >= open) {
+    storageSet('rechecks:' + subjectKey, JSON.stringify([...loadRechecks(subjectKey), isCorrect ? 1 : 0].slice(-RECHECKS)));
+  }
+  const ok = isCorrect ? (before?.ok || 0) + 1 : 0;
+  const err = !isCorrect ? now : ok < 2 && now - error < NIGHT_H * HOUR ? error : 0;
+  return { ...memory, err, ok, next: pauseEnd({ last: now, ok }, soon) };
+}
+
+// Исходы проверок ошибок после паузы: 1 — вспомнил сам, 0 — снова ошибся
+function loadRechecks(subjectKey) {
+  try {
+    const list = JSON.parse(storageGet('rechecks:' + subjectKey));
+    return Array.isArray(list) ? list : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+// Сколько мест из n отдать ошибкам и повторению. Новым — столько, чтобы при одной попытке в день успеть весь банк
+// к экзамену; не успеваем — ошибкам, у которых прошла пауза (ripe), всё равно остаётся доля
+function reviewSlots(n, unseen, days, ripe, rechecks) {
+  const failRate = (rechecks.filter(ok => !ok).length + 1) / (rechecks.length + 2);
+  const share = ERROR_SHARE_MIN + (ERROR_SHARE_MAX - ERROR_SHARE_MIN) * failRate;
+  return Math.max(Math.round(n * ERROR_SHARE_MIN), Math.min(Math.round(n * share), ripe), n - Math.ceil(unseen / days));
+}
+
+// a[0], b[0], a[1], b[1]…, затем остаток более длинного
+const alternate = (a, b) => [...a.flatMap((x, i) => i < b.length ? [x, b[i]] : [x]), ...b.slice(a.length)];
+
+// Каждый вопрос — один раз. Ошибок сверх ERROR_SHARE_MAX не берём, пока есть новые и повторы;
+// не хватило и их — добираем теми, что дольше всего не показывались, даже если они на паузе
+function buildNormalQuiz(pool, subjectKey, n, now = Date.now()) {
+  n = Math.min(n, pool.length);
+  const progress = loadProgress(subjectKey);
+  const exam = examDayEnd(subjectKey, now), soon = soonExam(subjectKey, now);
+  const target = Math.min(exam || Infinity, now + PLAN_HORIZON_H * HOUR);
+  const errors = [], due = [], fresh = [], rest = [];
+  shuffleArray(pool).forEach(q => { // при равном приоритете — случайный порядок
+    const mem = progress[questionKey(q)], prior = questionPrior(subjectKey, q), openAt = availableAt(mem, soon);
+    const x = { q, mem, openAt, gain: reviewGain(mem, now, target, prior) };
+    if (!mem) {
+      x.gain -= Math.max(0, (prior.p - GUESS_P) / (1 - GUESS_P)); // часть людей знает и так, иначе первыми шли бы самые лёгкие
+      fresh.push(x);
+    } else if (openAt > now) rest.push(x);
+    else if (openError(mem)) errors.push(x);
+    else if ((soon && mem.ok === 1) || recallProb(mem, soon || now) < DUE_R) due.push(x); // накануне единственный верный ответ проверяем
+    else rest.push(x);
+  });
+  // первой идёт ошибка, что ждёт дольше; но давний долг не заслоняет ошибки последнего часа: берём их через одну
+  errors.sort((a, b) => a.openAt - b.openAt);
+  const recent = x => now - x.openAt < HOUR;
+  const queue = alternate(errors.filter(recent), errors.filter(x => !recent(x)));
+  due.sort((a, b) => b.gain - a.gain);
+  fresh.sort((a, b) => b.gain - a.gain);
+  rest.sort((a, b) => a.mem.last - b.mem.last);
+
+  const days = Math.max(1, exam ? (exam - now) / DAY - 1 : PLAN_HORIZON_H / 24); // без самого дня экзамена
+  const reviews = [...queue.splice(0, Math.round(n * ERROR_SHARE_MAX)), ...due];
+  const plan = reviews.splice(0, reviewSlots(n, fresh.length, days, errors.length, loadRechecks(subjectKey)));
+  plan.push(...[...fresh, ...reviews, ...queue, ...rest].slice(0, n - plan.length));
+  // ошибки — через одну с начала попытки, чтобы вернуться вскоре после паузы; остальное вперемешку
+  const isError = x => errors.includes(x);
+  return alternate(plan.filter(isError), shuffleArray(plan.filter(x => !isError(x)))).map(x => x.q);
 }
 
 // Вставить копию вопроса через REASK_GAP вопросов, чтобы ответить верно ещё в этой попытке
@@ -358,17 +471,20 @@ function scheduleReask(question) {
   elements.nextBtn.textContent = 'Следующий вопрос';
 }
 
-// Итог ответа: память, повтор в попытке, счёт и пояснение
+// Итог ответа: «правильно/неправильно», счёт, память и (в умном режиме) повтор в попытке
 function finishAnswer(question, isCorrect, message) {
-  if (!isSmart()) { // обычные режимы: просто счёт, без памяти и повторов
+  showFeedback(isCorrect, message);
+  elements.nextBtn.disabled = false;
+  if (!isSmart()) { // без оценки скорости и повторов внутри попытки
     if (isCorrect) {
       state.score++;
       elements.currentScore.textContent = state.score;
     } else if (!state.wrongQuestions.includes(question)) {
       state.wrongQuestions.push(question);
     }
-    showFeedback(isCorrect, message);
-    elements.nextBtn.disabled = false;
+    if (state.quizMode === 'normal' && !state.isRetry) {
+      recordAnswer(question, isCorrect ? 'good' : 'again', isCorrect, !isCorrect, Date.now() - state.questionShownAt);
+    }
     return;
   }
   const answersOnly = state.revealedAt > state.questionShownAt;
@@ -377,24 +493,13 @@ function finishAnswer(question, isCorrect, message) {
   const unsure = isCorrect && speed === 'doubt';
   const confidentError = !isCorrect && (speed === 'normal' || speed === 'skim');
   const grade = !isCorrect || unsure ? 'again' : speed === 'normal' ? 'good' : 'hard';
-  recordAnswer(question, grade, confidentError, ms);
+  recordAnswer(question, grade, isCorrect, confidentError, ms);
   if (isCorrect && !question.reask) {
     state.score++;
     elements.currentScore.textContent = state.score;
     if (speed !== 'distracted') rememberPace(ms / (3000 + questionChars(question, answersOnly) * 60));
   }
-  if (isCorrect && !unsure) {
-    const note = { skim: ' Очень быстро — если угадали, вопрос вернётся раньше.', slow: ' Долго думали — вопрос вернётся раньше.' }[speed] || '';
-    showFeedback(true, message + note);
-    elements.nextBtn.disabled = false;
-    return;
-  }
-  // ошибка или угаданный ответ: переспросим в этой попытке и дадим время прочитать верный ответ
-  scheduleReask(question);
-  showFeedback(isCorrect, message + (isCorrect ? ' Вы очень долго думали — похоже на догадку' : confidentError ? ' Уверенная ошибка — запомните верный ответ.' : '') +
-    (isCorrect ? ' — вопрос вернётся через несколько вопросов.' : ' Вопрос вернётся через несколько вопросов.'));
-  setTimeout(() => { if (state.questions[state.currentIndex] === question) elements.nextBtn.disabled = false; },
-    confidentError ? CONFIDENT_WRONG_PAUSE_MS : WRONG_PAUSE_MS);
+  if (!isCorrect || unsure) scheduleReask(question); // ошибка или угаданный ответ: переспросим в этой попытке
 }
 
 function uniqueQuestions(pool) {
@@ -904,7 +1009,6 @@ function initQuiz(presetQuestions) {
     console.log('🔓 Secret mode: using v2 questions');
   }
 
-  // Режим 'all' — все вопросы (перемешанные), иначе 40 вопросов умного повторения
   if (isRetry) {
     state.questions = shuffleArray(presetQuestions);
   } else if (state.quizMode === 'all') {
@@ -912,7 +1016,7 @@ function initQuiz(presetQuestions) {
   } else if (state.quizMode === 'smart') {
     state.questions = buildSmartQuiz(questionsPool, state.selectedSubject, QUESTIONS_PER_TEST);
   } else {
-    state.questions = shuffleArray(questionsPool).slice(0, QUESTIONS_PER_TEST);
+    state.questions = buildNormalQuiz(questionsPool, state.selectedSubject, QUESTIONS_PER_TEST);
   }
 
   state.isRetry = isRetry;
@@ -1151,11 +1255,7 @@ function confirmMultiAnswer() {
     selectedCorrect.length === correctAnswers.length &&
     selectedWrong.length === 0;
 
-  const message = isFullyCorrect ? 'Правильно! Все ответы верны.'
-    : selectedCorrect.length > 0 && selectedWrong.length === 0
-      ? `Частично верно. Вы выбрали ${selectedCorrect.length} из ${correctAnswers.length} правильных.`
-      : 'Неправильно.';
-  finishAnswer(state.questions[state.currentIndex], isFullyCorrect, message);
+  finishAnswer(state.questions[state.currentIndex], isFullyCorrect, isFullyCorrect ? 'Правильно!' : 'Неправильно.');
 }
 
 function showFeedback(isCorrect, message) {
@@ -1177,6 +1277,9 @@ function showFeedback(isCorrect, message) {
 
 function goToNext() {
   state.currentIndex++;
+  // второе касание двойного тапа иначе попадёт в вариант ответа нового вопроса или в кнопку итогов
+  elements.appMain.style.pointerEvents = 'none';
+  setTimeout(() => { elements.appMain.style.pointerEvents = ''; }, 300);
 
   if (state.currentIndex >= state.questions.length) {
     showResults();
