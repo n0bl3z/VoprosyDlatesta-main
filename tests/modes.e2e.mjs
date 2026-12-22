@@ -187,12 +187,13 @@ try {
   await ev(`state.questionShownAt -= 170000`); // очень долгий верный ответ
   await tap('.answer-btn[data-correct="true"]');
   v = await view();
-  assert.deepEqual([v.feedback, v.next, v.n], ["Правильно!", true, 42]);
+  assert.deepEqual([v.feedback, v.next, v.n], ["Правильно!", true, 41], "медленный верный ответ не переспрашивается");
   await shot(`${theme}-smart-right`, 390, 844);
   await ev(`elements.nextBtn.click()`);
   const smart = await finish("i => i % 4 > 0 || state.questions[i].reask");
   assert.deepEqual([smart.texts, smart.blocked], [["Неправильно.", "Правильно!"], []]);
   await shot(`${theme}-smart-results`, 390, 844);
+  assert.match(await ev(`document.getElementById("score-label").textContent`), /^% верных в тренировке · охвачено 40 из 350$/);
   assert.ok(!smart.texts.some(t => BAD.test(t)));
   // второй подход через 5 минут: ошибки умного режима доступны обычному
   const s1 = await stored("tiad"), failed = Object.keys(s1).filter(k => s1[k].err);
@@ -223,7 +224,7 @@ try {
   fromMain = () => false;
   await setClock("2026-12-22T15:00");
   await open();
-  assert.equal(await ev(`document.querySelector('.version-tag').textContent`), "v2.16");
+  assert.equal(await ev(`document.querySelector('.version-tag').textContent`), "v2.17");
   assert.deepEqual(await stored("tiad"), old, "открытие новой версии прогресс не меняет");
   await start("normal"); await finish("i => i % 2 > 0");
   await start("smart"); await finish("i => i % 2 > 0 || state.questions[i].reask");

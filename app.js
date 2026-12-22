@@ -133,7 +133,6 @@ const HOUR = 3600000;
 const GUESS_P = 0.2; // угадать 1 из 5 вариантов
 const PLAN_HORIZON_H = 72; // если экзамен дальше 3 дней или не задан, планируем на 3 дня вперёд
 const REMEMBER_R = 0.8; // «помните к экзамену» — шанс вспомнить не ниже 80%
-const EXAM_HOUR = 9; // экзамен считаем в 9:00 выбранного дня
 const REASK_GAP = 5; // ошибку переспрашиваем в этой же попытке через 5 вопросов
 
 // «40 вопросов»: вопрос — один раз за попытку, снова — после паузы. Правила под подготовку за день-два, не доказанный оптимум
@@ -149,10 +148,9 @@ const DUE_R = 0.9; // пора повторить: шанс вспомнить �
 // Время мерим не в секундах, а в долях «нормы» для этого вопроса: 3 с + чтение текста со скоростью ~17 знаков/с
 // (вопрос с кодом на 300 знаков и вопрос на 40 знаков читаются по-разному).
 // Свою норму у каждого — медиана этих долей по последним 30 верным ответам (кто-то читает быстрее).
-//   быстрее, чем можно пробежать текст глазами (40 знаков/с) — «не дочитал», мог угадать → 'hard';
-//   до 2 своих норм — уверенно → 'good';
+//   до 2 своих норм, в том числе очень быстро, — уверенно → 'good';
 //   2–4 нормы — долго думал → 'hard';
-//   больше 4 норм — сомневался и, скорее всего, угадал → 'again' (вопрос повторится в этой попытке);
+//   больше 4 норм — сомневался и, скорее всего, угадал → 'again' (верный ответ в этой попытке не переспрашиваем);
 //   дольше 3 минут — отвлёкся, время не учитываем → 'hard'.
 const PACE_SAMPLES = 30;
 const PACE_MIN_SAMPLES = 10; // пока ответов мало, норма = 1
@@ -175,11 +173,10 @@ function rememberPace(pace) {
   storageSet('answerPace', JSON.stringify([...paces, pace].slice(-PACE_SAMPLES)));
 }
 
-// 'skim' | 'normal' | 'slow' | 'doubt' | 'distracted'
+// 'normal' | 'slow' | 'doubt' | 'distracted'
 function answerSpeed(question, ms, norm = personalPace(), answersOnly = false) {
   const chars = questionChars(question, answersOnly);
   if (ms > DISTRACTED_MS) return 'distracted';
-  if (ms < 1000 + chars * 25) return 'skim';
   const pace = ms / (3000 + chars * 60) / norm;
   return pace <= 2 ? 'normal' : pace <= 4 ? 'slow' : 'doubt';
 }
@@ -265,13 +262,6 @@ function examDateValue(subjectKey) {
   return storageGet('examDate:' + subjectKey) ?? subjects[subjectKey]?.examDate ?? '';
 }
 
-// Время экзамена, если он ещё впереди, иначе null
-function examTime(subjectKey, now = Date.now()) {
-  const value = examDateValue(subjectKey);
-  const t = value ? new Date(`${value}T${String(EXAM_HOUR).padStart(2, '0')}:00`).getTime() : NaN;
-  return t > now ? t : null;
-}
-
 // ============================================
 // Общая сложность вопросов: анонимные счётчики первых ответов всех пользователей
 // questionStats/<предмет>/<хеш вопроса> = { n: ответили впервые, wrong: из них ошиблись или не были уверены }
@@ -345,10 +335,10 @@ function questionPrior(subjectKey, q) {
 // Ответы и сбор попытки
 // ============================================
 
-// grade: 'good' — уверенно верно, 'hard' — верно, но слишком быстро или долго, 'again' — ошибка или верно наугад
+// grade: 'good' — уверенно верно, 'hard' — верно, но долго, 'again' — ошибка или верно наугад
 function recordAnswer(question, grade, isCorrect, confidentError, ms) {
   const original = question.original || question;
-  if (grade === 'again' && !state.wrongQuestions.includes(original)) state.wrongQuestions.push(original);
+  if (!isCorrect && !state.wrongQuestions.includes(original)) state.wrongQuestions.push(original);
   const subjectKey = state.selectedSubject;
   const progress = loadProgress(subjectKey);
   const key = questionKey(question);
@@ -362,7 +352,7 @@ function recordAnswer(question, grade, isCorrect, confidentError, ms) {
 
 // ---------- «40 вопросов»: паузы и состав попытки ----------
 
-// Конец дня экзамена (в отличие от examTime, весь этот день экзамен ещё впереди), иначе null
+// Конец дня экзамена (весь этот день экзамен ещё впереди), иначе null
 function examDayEnd(subjectKey, now) {
   const t = new Date(`${examDateValue(subjectKey)}T23:59:59`).getTime();
   return t > now ? t : null;
@@ -491,7 +481,7 @@ function finishAnswer(question, isCorrect, message) {
   const ms = Date.now() - (answersOnly ? state.revealedAt : state.questionShownAt);
   const speed = answerSpeed(question, ms, personalPace(), answersOnly);
   const unsure = isCorrect && speed === 'doubt';
-  const confidentError = !isCorrect && (speed === 'normal' || speed === 'skim');
+  const confidentError = !isCorrect && speed === 'normal';
   const grade = !isCorrect || unsure ? 'again' : speed === 'normal' ? 'good' : 'hard';
   recordAnswer(question, grade, isCorrect, confidentError, ms);
   if (isCorrect && !question.reask) {
@@ -499,7 +489,7 @@ function finishAnswer(question, isCorrect, message) {
     elements.currentScore.textContent = state.score;
     if (speed !== 'distracted') rememberPace(ms / (3000 + questionChars(question, answersOnly) * 60));
   }
-  if (!isCorrect || unsure) scheduleReask(question); // ошибка или угаданный ответ: переспросим в этой попытке
+  if (!isCorrect) scheduleReask(question); // переспрашиваем только ошибки
 }
 
 function uniqueQuestions(pool) {
@@ -510,7 +500,7 @@ function uniqueQuestions(pool) {
 // Сводка для стартового экрана: прогноз балла к экзамену (или через 3 дня), сколько помните к нему, ошибки, новые
 function memorySummary(subjectKey, now = Date.now()) {
   const progress = loadProgress(subjectKey);
-  const exam = examTime(subjectKey, now);
+  const exam = examDayEnd(subjectKey, now);
   const target = exam || now + PLAN_HORIZON_H * HOUR;
   const s = { exam, total: 0, remembered: 0, mistakes: 0, fresh: 0, score: 0 };
   uniqueQuestions(getSubjectQuestionsPool(subjectKey)).forEach(q => {
@@ -526,14 +516,24 @@ function memorySummary(subjectKey, now = Date.now()) {
   return s;
 }
 
-// 40 вопросов с наибольшим приростом шанса вспомнить к экзамену (но не дальше 3 дней вперёд)
+// 40 вопросов с наибольшим приростом шанса вспомнить к экзамену (но не дальше 3 дней вперёд).
+// Вопросы на паузе — только если остальных не хватило, начиная с самых давних
 function buildSmartQuiz(pool, subjectKey, n, now = Date.now()) {
   const progress = loadProgress(subjectKey);
-  const target = Math.min(examTime(subjectKey, now) || Infinity, now + PLAN_HORIZON_H * HOUR);
-  const scored = shuffleArray(uniqueQuestions(pool)) // при равном приросте — случайный порядок
-    .map(q => ({ q, gain: reviewGain(progress[questionKey(q)], now, target, questionPrior(subjectKey, q)) }))
-    .sort((a, b) => b.gain - a.gain);
-  return shuffleArray(scored.slice(0, n).map(x => x.q));
+  const target = Math.min(examDayEnd(subjectKey, now) || Infinity, now + PLAN_HORIZON_H * HOUR);
+  const soon = soonExam(subjectKey, now);
+  const ready = [], paused = [];
+  shuffleArray(uniqueQuestions(pool)).forEach(q => { // при равном приросте — случайный порядок
+    const mem = progress[questionKey(q)];
+    if (availableAt(mem, soon) > now) return paused.push({ q, mem });
+    const prior = questionPrior(subjectKey, q);
+    let gain = reviewGain(mem, now, target, prior);
+    if (!mem) gain -= Math.max(0, (prior.p - GUESS_P) / (1 - GUESS_P)); // как в «40 вопросов»: не только самые лёгкие
+    ready.push({ q, gain });
+  });
+  ready.sort((a, b) => b.gain - a.gain);
+  paused.sort((a, b) => a.mem.last - b.mem.last);
+  return shuffleArray([...ready, ...paused].slice(0, n).map(x => x.q));
 }
 
 // Генерация уникального ID пользователя
@@ -1315,9 +1315,13 @@ function showResults() {
   const timeString = `${elapsedMinutes}:${elapsedSeconds.toString().padStart(2, '0')}`;
 
   elements.finalScore.textContent = score100;
-  // В режиме 'all' показываем %, в обычном — из 100 баллов
+  // Умный режим и повтор ошибок — точность тренировки, 'all' — %, обычный — из 100 баллов
   if (elements.scoreLabel) {
-    elements.scoreLabel.textContent = state.quizMode === 'all' ? '%' : 'из 100 баллов';
+    const training = state.isRetry || state.quizMode === 'smart'; // часть банка — не балл за экзамен
+    const bankSummary = training && memorySummary(state.selectedSubject);
+    elements.scoreLabel.textContent = training
+      ? `% верных в тренировке · охвачено ${bankSummary.total - bankSummary.fresh} из ${bankSummary.total}`
+      : state.quizMode === 'all' ? '%' : 'из 100 баллов';
   }
   if (elements.resultsSubjectName && subjects[state.selectedSubject]) {
     elements.resultsSubjectName.textContent = subjects[state.selectedSubject].name;

@@ -1,4 +1,4 @@
-// node --test tests/scheduler.test.mjs — подбор «40 вопросов», неизменность умного режима и общая история ответов
+// node --test tests/scheduler.test.mjs — подбор «40 вопросов» и умного режима, общая история ответов
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -126,35 +126,40 @@ test("среди новых первыми — те, что другим даю�
   assert.equal(errors.filter(q => q.id >= 100).length, 4);
 });
 
-// ---------- умный режим как в main ----------
+// ---------- умный режим ----------
 
-test("умный режим: при одинаковой истории и генераторе подбор, повторы, память и сводка совпадают с main", () => {
-  for (let s = 1; s <= 60; s++) {
-    const r0 = rng(s * 7919), n = 5 + Math.floor(r0() * 200), examDate = ["", "2026-12-21", "2026-12-23", "2026-12-20"][s % 4];
-    const run = src => {
-      const r = rng(s), c = core(n, { src, random: rng(s + 1), examDate, mode: "smart" }), out = [];
-      // история с полями обычного режима, из 2.14 и в прежних форматах
-      const h = rng(s + 2);
-      seed(c, many(0, Math.floor(n * h()), i => [{ box: i % 5, due: T0 - i * HOUR }, { s: 5 + i, d: 6, last: T0 - i * HOUR, wrong: i % 2 > 0 },
-        { S: 0.1 + h() * 9, D: 1 + h() * 9, last: T0 - h() * 5 * DAY, wrong: h() < 0.4 },
-        { S: h() * 9 + 0.1, D: 5, last: T0 - h() * DAY, wrong: h() < 0.4, err: T0 - HOUR, ok: 1, next: T0 + HOUR * h(), hint: true }][i % 4]));
-      for (let d = 0; d < 4; d++) {
-        const { score } = c.env.state, m = c.memorySummary("s");
-        const log = c.run(() => ({ ok: r() < 0.6, ms: r() * 250000 }), { limit: 300 });
-        out.push({ score, m, log: log.map(x => [x.key, x.ok, x.reask]), final: c.env.state.score, wrong: c.env.state.wrongQuestions.map(q => q.id) });
-        c.clock.now += r() * DAY;
-      }
-      const memory = Object.entries(c.progress()).map(([k, { S, D, last, wrong }]) => [k, S, D, last, wrong]);
-      return { out, memory, pace: c.store.answerPace };
-    };
-    assert.deepEqual(run(undefined), run(MAIN), `история ${s}`);
+test("умный режим: быстрый верный ответ — обычный верный, без переспроса; медленный — «again», но тоже без переспроса", () => {
+  for (const ms of [300, 6000, 170000]) {
+    const c = core(60, { mode: "smart" }), log = c.run(() => ({ ok: true, ms }), { pause: 0 });
+    assert.equal(log.length, 40, `${ms} мс`);
+    assert.equal(c.env.state.wrongQuestions.length, 0);
+    const m = c.progress()[log[0].key];
+    assert.deepEqual([m.wrong, m.err, m.ok], [ms === 170000, 0, 1]);
+    if (ms < 170000) assert.equal(m.S, 2.3065); // стартовая стабильность 'good'
   }
 });
 
-test("умный режим на банке ТИАД: первый подход побайтно как в main", () => {
-  const questions = bank("tiad_questions.js", "tiadQuestions");
-  const quiz = src => loadCore({ src, questions, now: T0, examDate: "2026-12-23", mode: "smart", random: rng(5) }).build().map(q => q.id);
-  assert.deepEqual(quiz(undefined), quiz(MAIN));
+test("умный режим: вопросы на паузе не выдаются; не хватает — самые давние", () => {
+  const c = eve(100, "10:00"), now = c.clock.now;
+  c.env.state.quizMode = "smart";
+  const resting = last => ({ S: 0.5, D: 7, last, wrong: false, err: 0, ok: 1, next: last + 150 * MIN });
+  seed(c, many(0, 60, i => resting(now - (i + 1) * 1000)));
+  assert.ok(c.build().every(q => q.id >= 60));
+  seed(c, many(0, 95, i => resting(now - (i + 1) * 1000))); // готовых только 5, добор — 35 самых давних
+  const ids = c.build().map(q => q.id);
+  assert.equal(new Set(ids).size, 40);
+  assert.ok(ids.every(id => id >= 60));
+  seed(c, many(0, 100, i => i < 50 ? failed(now - 4 * MIN) : failed(now - 5 * MIN)));
+  assert.ok(c.build().every(q => q.id >= 50), "ошибка возвращается не раньше чем через 5 минут");
+});
+
+test("умный режим: среди новых не только лёгкие; в день экзамена после 9:00 горизонт — конец дня", () => {
+  const c = core(3, { mode: "smart", examDate: "2026-12-23" });
+  c.questionStats.s = { [c.statsId(make(3)[0])]: { n: 50, wrong: 1 }, [c.statsId(make(3)[2])]: { n: 50, wrong: 45 } };
+  assert.equal(c.build(1)[0].id, 2);
+  const d = eve(3);
+  d.clock.now = at("2026-12-23T10:00");
+  assert.equal(d.memorySummary("s").exam, at("2026-12-23T23:59:59"));
 });
 
 // ---------- общая история ----------
@@ -218,7 +223,7 @@ test("банки: копии JavaScript склеены, похожие вопр�
 test("все локальные файлы страницы подключены с одной версией, новых id нет", () => {
   const html = readFileSync(ROOT + "index.html", "utf8"), version = html.match(/version-tag">v([\d.]+)</)[1];
   const local = [...html.matchAll(/(?:src|href)="([^":]+\.(?:js|css)[^"]*)"/g)].map(m => m[1]);
-  assert.equal(version, "2.16");
+  assert.equal(version, "2.17");
   assert.equal(local.length, 11);
   assert.ok(local.every(f => f.endsWith("?v=" + version)), local.join(" "));
 });

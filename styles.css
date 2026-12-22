@@ -1285,6 +1285,7 @@ body {
 }
 
 .score-label {
+  text-align: center;
   font-size: var(--text-sm);
   line-height: 21px;
   color: var(--color-muted);

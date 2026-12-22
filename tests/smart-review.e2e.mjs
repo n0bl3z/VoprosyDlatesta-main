@@ -112,7 +112,7 @@ assert.ok(!smartQs.includes(strongQ), 'strongly learned question skipped');
 const seen = new Set(Object.keys(p));
 assert.equal(smartQs.filter(q => seen.has(q)).length, 0, 'all new while unseen questions remain');
 
-// very slow correct answer = a guess: S back to 1 h, re-asked in this attempt, still scores
+// very slow correct answer = a guess: S back to 1 h, not re-asked, still scores
 // (no button any more: a correct answer after > 4× the usual time counts as a guess)
 const guessKey = await ev(`(() => { const q = state.questions[state.currentIndex];
   state.questionShownAt = Date.now() - Math.min(170000, 5 * (3000 + questionChars(q) * 60));
@@ -120,8 +120,7 @@ const guessKey = await ev(`(() => { const q = state.questions[state.currentIndex
   return questionKey(state.questions[state.currentIndex]); })()`);
 const guessed = (await progress())[guessKey];
 assert.ok(guessed.wrong && guessed.S === 0.212, JSON.stringify(guessed));
-assert.equal(await ev(`state.questions.length`), 41);
-assert.equal(await ev(`state.questions[6].reask && questionKey(state.questions[6])`), guessKey);
+assert.equal(await ev(`state.questions.length`), 40, 'a correct answer is never re-asked');
 assert.equal(await ev(`document.getElementById('current-score').textContent`), '1', 'a guessed answer still scores');
 
 // «Сначала вспомнить»: options hidden until the button, setting remembered
@@ -132,17 +131,17 @@ await shot('recall-first', 390, 844);
 await ev(`document.getElementById('reveal-btn').click()`);
 assert.equal(await ev(`document.getElementById('answers-container').classList.contains('hidden')`), false);
 assert.equal(await ev(`document.getElementById('reveal-btn').classList.contains('hidden')`), true);
-// confidence from answer time: 200 chars → skim < 6 s, norm 15 s; personal norm = median of the last answers
+// confidence from answer time: 200 chars → norm 15 s, a fast answer is normal; personal norm = median of the last answers
 const speeds = await ev(`(() => { const q = { question: 'x'.repeat(100), answers: [{ text: 'y'.repeat(100) }] };
   return [3000, 10000, 40000, 70000, 200000].map(ms => answerSpeed(q, ms, 1)).concat(answerSpeed(q, 40000, 2), answerSpeed(q, 4000, 1, true)); })()`);
-assert.deepEqual(speeds, ['skim', 'normal', 'slow', 'doubt', 'distracted', 'normal', 'normal']);
+assert.deepEqual(speeds, ['normal', 'normal', 'slow', 'doubt', 'distracted', 'normal', 'normal']);
 assert.equal(await ev(`(() => { localStorage.setItem('answerPace', JSON.stringify([0.5, 0.7, 0.6, 0.9, 0.4, 0.8, 0.6, 0.5, 0.7, 0.6])); return personalPace(); })()`), 0.6);
 assert.equal(await ev(`(() => { localStorage.setItem('answerPace', '[0.3]'); return personalPace(); })()`), 1, 'too few answers → norm 1');
 
 // exam date from settings: stored per subject, an empty date means «not set»
 await ev(`(() => { const i = document.getElementById('exam-date'); i.value = ''; i.dispatchEvent(new Event('change')); })()`);
 assert.equal(await ev(`localStorage.getItem('examDate:javascript')`), '');
-assert.equal(await ev(`examTime('javascript')`), null);
+assert.equal(await ev(`examDayEnd('javascript', Date.now())`), null);
 assert.match(await ev(`document.getElementById('smart-hint').textContent`), /^Прогноз через 3 дня \(дата экзамена не указана\)/);
 assert.equal(await ev(`examDateValue('tiad')`), '2026-12-23');
 assert.equal(await ev(`statsId(tiadQuestions[0])`), await ev(`statsId(tiadQuestions[0])`));
