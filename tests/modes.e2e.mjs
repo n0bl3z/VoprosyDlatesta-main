@@ -179,7 +179,7 @@ try {
   await tap('.answer-btn[data-correct="false"]');
   v = await view();
   assert.deepEqual([v.feedback, v.next, v.n, v.timer], ["Неправильно.", true, 41, "∞"], "повтор через 5 вопросов добавлен молча");
-  assert.equal(await js(`() => state.questions[6].reask`), true);
+  assert.ok(await js(`() => state.questions.findIndex(q => q.reask) >= 6`));
   await shot(`${theme}-smart-wrong`, 390, 844);
   await doubleTap("#next-btn");
   v = await view();
@@ -224,7 +224,7 @@ try {
   fromMain = () => false;
   await setClock("2026-12-22T15:00");
   await open();
-  assert.equal(await ev(`document.querySelector('.version-tag').textContent`), "v2.17");
+  assert.equal(await ev(`document.querySelector('.version-tag').textContent`), "v2.18");
   assert.deepEqual(await stored("tiad"), old, "открытие новой версии прогресс не меняет");
   await start("normal"); await finish("i => i % 2 > 0");
   await start("smart"); await finish("i => i % 2 > 0 || state.questions[i].reask");

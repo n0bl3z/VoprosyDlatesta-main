@@ -162,6 +162,29 @@ test("умный режим: среди новых не только лёгки�
   assert.equal(d.memorySummary("s").exam, at("2026-12-23T23:59:59"));
 });
 
+test("переспрос: минимум 5 других, случайное место, не в порядке ошибок и не подряд — даже в конце попытки", () => {
+  const places = new Set();
+  for (let s = 1; s <= 300; s++) {
+    const r = rng(s), from = s % 36; // пять ошибок подряд с позиции from: начало, середина, самый конец
+    const c = core(80, { mode: "smart", random: rng(s + 1) });
+    const log = c.run((q, i) => ({ ok: s % 3 ? q.reask || i < from || i >= from + 5 : r() < 0.4, ms: 3000 }));
+    const at = new Map();
+    log.forEach((x, i) => {
+      if (x.reask) {
+        assert.ok(i - at.get(x.key) > 5, `история ${s}: вернулся через ${i - at.get(x.key) - 1}`);
+        assert.ok(!log[i - 1].reask, `история ${s}: переспросы подряд`);
+      }
+      at.set(x.key, i);
+    });
+    if (s % 3 === 0) continue;
+    const failed = log.filter(x => !x.ok).map(x => x.key), again = log.filter(x => x.reask).map(x => x.key);
+    if (from <= 25) assert.notDeepEqual(again, failed.filter(k => again.includes(k)), `история ${s}: порядок ошибок`);
+    if (from === 4) places.add(log.findIndex(x => x.reask));
+    if (from === 35) assert.equal(log.length, 40, "на последних вопросах места нет — без хвоста");
+  }
+  assert.ok(places.size > 3, "места случайные");
+});
+
 // ---------- общая история ----------
 
 test("режимы вперемешку: записи целы, main их читает и продолжает, возврат на новую версию ничего не теряет", () => {
@@ -223,7 +246,7 @@ test("банки: копии JavaScript склеены, похожие вопр�
 test("все локальные файлы страницы подключены с одной версией, новых id нет", () => {
   const html = readFileSync(ROOT + "index.html", "utf8"), version = html.match(/version-tag">v([\d.]+)</)[1];
   const local = [...html.matchAll(/(?:src|href)="([^":]+\.(?:js|css)[^"]*)"/g)].map(m => m[1]);
-  assert.equal(version, "2.17");
+  assert.equal(version, "2.18");
   assert.equal(local.length, 11);
   assert.ok(local.every(f => f.endsWith("?v=" + version)), local.join(" "));
 });

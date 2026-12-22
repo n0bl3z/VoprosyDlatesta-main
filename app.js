@@ -133,7 +133,7 @@ const HOUR = 3600000;
 const GUESS_P = 0.2; // угадать 1 из 5 вариантов
 const PLAN_HORIZON_H = 72; // если экзамен дальше 3 дней или не задан, планируем на 3 дня вперёд
 const REMEMBER_R = 0.8; // «помните к экзамену» — шанс вспомнить не ниже 80%
-const REASK_GAP = 5; // ошибку переспрашиваем в этой же попытке через 5 вопросов
+const REASK_GAP = 5; // ошибку переспрашиваем в этой же попытке не раньше чем через 5 других вопросов
 
 // «40 вопросов»: вопрос — один раз за попытку, снова — после паузы. Правила под подготовку за день-два, не доказанный оптимум
 const ERROR_PAUSE_MIN = 5; // после ошибки
@@ -453,11 +453,23 @@ function buildNormalQuiz(pool, subjectKey, n, now = Date.now()) {
   return alternate(plan.filter(isError), shuffleArray(plan.filter(x => !isError(x)))).map(x => x.q);
 }
 
-// Вставить копию вопроса через REASK_GAP вопросов, чтобы ответить верно ещё в этой попытке
+// Копия ошибки встаёт в случайное место: не ближе REASK_GAP вопросов, не вплотную к другому переспросу и не так,
+// чтобы переспросы шли в порядке ошибок. Места нет (конец попытки) — не переспрашиваем: есть паузы и «Повторить ошибки»
 function scheduleReask(question) {
-  const copy = { ...question, reask: true, original: question.original || question };
-  state.questions.splice(Math.min(state.currentIndex + 1 + REASK_GAP, state.questions.length), 0, copy);
-  elements.totalQuestions.textContent = state.questions.length;
+  const queue = state.questions, original = question.original || question;
+  const from = state.currentIndex + 1 + REASK_GAP, spots = [];
+  for (let j = from; j <= queue.length; j++) {
+    if (!queue[j - 1].reask && !queue[j]?.reask) spots.push(j);
+  }
+  if (!spots.length) return;
+  const at = shuffleArray(spots)[0];
+  queue.splice(at, 0, { ...question, reask: true, original });
+  // переспросы выстроились в порядке ошибок — меняем новый с предыдущим, если зазор позволяет
+  const pending = queue.map((q, j) => j).filter(j => j > state.currentIndex && queue[j].reask);
+  const order = pending.map(j => state.wrongQuestions.indexOf(queue[j].original));
+  const prev = pending[pending.indexOf(at) - 1];
+  if (prev >= from && order.every((n, k) => !k || n > order[k - 1])) [queue[prev], queue[at]] = [queue[at], queue[prev]];
+  elements.totalQuestions.textContent = queue.length;
   elements.nextBtn.textContent = 'Следующий вопрос';
 }
 
@@ -1011,6 +1023,8 @@ function initQuiz(presetQuestions) {
 
   if (isRetry) {
     state.questions = shuffleArray(presetQuestions);
+    // случайно мог выпасть порядок самих ошибок — тогда разворачиваем
+    if (state.questions.every((q, i) => q === presetQuestions[i])) state.questions.reverse();
   } else if (state.quizMode === 'all') {
     state.questions = shuffleArray([...questionsPool]); // Все вопросы в случайном порядке
   } else if (state.quizMode === 'smart') {

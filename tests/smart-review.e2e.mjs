@@ -67,7 +67,8 @@ await shot('smart-start', 390, 844);
 await ev(`document.getElementById('start-btn').click()`); await sleep(300);
 const wrong1 = await runQuiz();
 assert.equal(wrong1.length, 20);
-assert.equal(await ev(`state.questions.length`), 60, 'each mistake re-asked once in the same attempt');
+const asked = await ev(`state.questions.length`);
+assert.ok(asked > 40 && asked <= 60, 'mistakes re-asked while there is room: ' + asked);
 assert.equal(await ev(`document.getElementById('correct-count').textContent`), '20', 're-asks do not change the score');
 const retryText = await ev(`document.getElementById('retry-wrong-btn').textContent`);
 assert.equal(retryText, 'Повторить ошибки (20)');
@@ -78,7 +79,9 @@ const entries = Object.values(p);
 assert.equal(entries.length, 40);
 const fixed = entries.filter(e => e.S < 1);
 assert.equal(fixed.length, 20);
-assert.ok(fixed.every(e => e.S > 0.12 && e.S < 0.14 && !e.wrong), 'confident mistake → S/2, then same-day Good on the re-ask');
+assert.ok(fixed.every(e => !e.wrong || e.S < 0.11), 'mistake: re-asked (same-day Good) or left for the next attempt');
+assert.ok(fixed.filter(e => !e.wrong).every(e => e.S > 0.12 && e.S < 0.14), 'confident mistake → S/2, then same-day Good on the re-ask');
+assert.equal(fixed.filter(e => !e.wrong).length, asked - 40);
 assert.equal(entries.filter(e => e.S === 2.3065 && !e.wrong).length, 20, 'confident correct → FSRS initial S 2.3 days');
 
 // retry mistakes right away: exactly the 20 wrong questions; answering them so early barely moves S
@@ -86,6 +89,7 @@ await ev(`document.getElementById('retry-wrong-btn').click()`); await sleep(300)
 assert.equal(await ev(`document.getElementById('total-questions').textContent`), '20');
 const retryQs = await ev(`state.questions.map(q => q.question)`);
 assert.deepEqual([...retryQs].sort(), [...wrong1].sort());
+assert.notDeepEqual(retryQs, wrong1, 'retry is shuffled');
 await runQuiz(true);
 assert.equal(await ev(`document.getElementById('retry-wrong-btn').classList.contains('hidden')`), true);
 p = await progress();
@@ -102,7 +106,7 @@ await ev(`(() => { const p = JSON.parse(localStorage.getItem('progress:javascrip
 await ev(`document.getElementById('choose-subject-btn').click()`); await sleep(300);
 await ev(`showScreen('start')`);
 const hint1 = await ev(`document.getElementById('smart-hint').textContent`);
-assert.match(hint1, new RegExp(`^Прогноз на экзамене \\d+ \\S+: ≈\\d+ из 100 · помните к нему: [1-9]\\d* из ${unique} · ошибок: 1 · новых: ${unique - 40}$`));
+assert.match(hint1, new RegExp(`^Прогноз на экзамене \\d+ \\S+: ≈\\d+ из 100 · помните к нему: [1-9]\\d* из ${unique} · ошибок: [1-9]\\d* · новых: ${unique - 40}$`));
 await ev(`closeSubjectSheet && closeSubjectSheet()`).catch(() => {});
 await ev(`document.getElementById('start-btn').click()`); await sleep(300);
 const smartQs = await ev(`state.questions.map(questionKey)`);
